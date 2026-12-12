@@ -42,4 +42,4 @@ jobs:
           package-manager-cache: false
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --debug --no-bundle -- --locked
+      - run: pnpm run build:desktop:debug

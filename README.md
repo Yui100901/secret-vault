@@ -4,7 +4,7 @@
 
 **v0.1.0-alpha.1 正在开发。** 当前以桌面端为主，移动端尚未完成原生适配。请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
-[首版源码](https://github.com/Yui100901/secret-vault/tree/feat/first-local-vault) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
+[首版开发记录](https://github.com/Yui100901/secret-vault/pull/1) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
 ![Secret Vault 账号列表、收藏与动态验证码界面，使用虚构数据](docs/desktop.png)
 
@@ -37,28 +37,29 @@
 
 ## 开发与验证
 
+若首版 PR 尚未合并，请在克隆后执行 `git switch feat/first-local-vault`，然后再安装依赖。
+
 使用 Tauri 2、React、TypeScript、Rust 和 SQLite。准备 Node.js 24、pnpm 11、稳定版 Rust 及 [Tauri 平台开发依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 MSVC C++ 构建工具和 WebView2，Linux 需要 WebKitGTK 4.1 等开发库。
 
 ```sh
-git clone -b feat/first-local-vault https://github.com/Yui100901/secret-vault.git
+git clone https://github.com/Yui100901/secret-vault.git
 cd secret-vault
 pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-`pnpm dev` 只启动前端。创建密码本、文件选择和剪贴板操作依赖 Tauri 原生进程。仅验证 Rust 核心时，无需安装前端或图形库。
+`pnpm dev` 只启动前端。创建密码本、文件选择和剪贴板操作依赖 Tauri 原生进程。仅验证 Rust 核心时，无需安装前端或图形库。最后一条命令会同时检查前端并生成桌面调试程序，不创建安装包。
 
 ```sh
 cargo test --locked -p vault-core -- --test-threads=2
 cargo clippy --locked --all-targets -- -D warnings
-pnpm build
-cargo check --locked --manifest-path src-tauri/Cargo.toml
+pnpm run build:desktop:debug
 ```
 
 核心逻辑在 `crates/vault-core`，原生窗口、文件和剪贴板适配在 `src-tauri`，界面在 `src`。仓库的测试样本和上图均使用虚构数据。
 
 ## 接下来的工作
 
-- 在 Windows 上验证安装、重启、剪贴板清理与跨设备迁移。
+- 在 Windows 真机上验证安装、重启、剪贴板清理与跨设备迁移。
 - 补充导入冲突预览、密钥逐项删除和备用码使用标记。
 - 接入 Android 系统文件选择器，验证应用切到后台、锁屏与恢复时的行为。
