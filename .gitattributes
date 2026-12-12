@@ -1,0 +1,7 @@
+* text=auto eol=lf
+**/fixtures/**/*.csv -text
+**/fixtures/**/*.json -text
+*.pvault binary
+*.png binary
+*.ico binary
+*.icns binary
