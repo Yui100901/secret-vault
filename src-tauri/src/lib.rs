@@ -1,0 +1,516 @@
+//! Local IPC boundary. Native file paths and clipboard reads never enter the WebView.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager, WindowEvent};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use vault_core::{Code, Draft, Error, ImportResult, Result, State, Vault};
+use zeroize::{Zeroize, Zeroizing};
+
+const MAX_FILE: u64 = 64 * 1024 * 1024 + 77;
+const CLIP_LIFETIME: Duration = Duration::from_secs(30);
+
+#[derive(Deserialize, Serialize)]
+#[serde(transparent)]
+struct Secret(String);
+
+impl Deref for Secret {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum Request {
+    Status,
+    Create {
+        master: Secret,
+    },
+    Unlock {
+        master: Secret,
+    },
+    ChangeMaster {
+        master: Secret,
+        password: Secret,
+    },
+    List,
+    Touch,
+    Lock,
+    Save {
+        draft: Box<Draft>,
+        id: Option<String>,
+        master: Option<Secret>,
+    },
+    Remove {
+        id: String,
+        master: Secret,
+    },
+    Favorite {
+        id: String,
+        enabled: bool,
+    },
+    Order {
+        view: String,
+        ids: Vec<String>,
+    },
+    Sort {
+        view: String,
+        mode: String,
+    },
+    Reveal {
+        id: String,
+        field: String,
+        master: Secret,
+    },
+    Copy {
+        id: String,
+        field: String,
+        master: Secret,
+    },
+    Totp {
+        id: String,
+    },
+    CopyTotp {
+        id: String,
+    },
+    ImportFile {
+        password: Option<Secret>,
+    },
+    ExportFile {
+        format: String,
+        master: Secret,
+        password: Option<Secret>,
+        ids: Option<Vec<String>>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Status(&'static str),
+    State(State),
+    Revealed(Secret),
+    Code(Code),
+    Imported(ImportResult),
+    Done,
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Self::Code(code) = self {
+            code.code.zeroize();
+        }
+    }
+}
+
+struct Session {
+    generation: u64,
+    vault: Result<Vault>,
+}
+
+struct PendingClear {
+    deadline: Instant,
+    digest: Zeroizing<[u8; 32]>,
+}
+
+struct Bridge {
+    session: Mutex<Session>,
+    // A lock request revokes queued work before it waits for any blocking task.
+    epoch: AtomicU64,
+    clipboard: Mutex<Option<PendingClear>>,
+    closing: AtomicBool,
+}
+
+impl Bridge {
+    fn new(app: &AppHandle) -> Self {
+        let vault = (|| {
+            let dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|_| Error::Storage)?;
+            fs::create_dir_all(&dir).map_err(|_| Error::Storage)?;
+            Vault::open(&dir.join("vault.sqlite3"))
+        })();
+        Self {
+            session: Mutex::new(Session {
+                generation: 0,
+                vault,
+            }),
+            epoch: AtomicU64::new(0),
+            clipboard: Mutex::new(None),
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    fn current(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
+    fn revoke(&self) -> u64 {
+        self.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+    }
+
+    fn check(&self, generation: u64) -> Result<()> {
+        if self.closing.load(Ordering::SeqCst) || generation != self.current() {
+            return Err(Error::Locked);
+        }
+        Ok(())
+    }
+
+    fn run<T>(
+        &self,
+        generation: u64,
+        transition: bool,
+        op: impl FnOnce(&mut Vault) -> Result<T>,
+    ) -> Result<T> {
+        let mut session = self.session.lock().map_err(|_| Error::Storage)?;
+        let now = self.current();
+        if session.generation != now {
+            session.vault.as_mut().map_err(|e| *e)?.lock();
+            session.generation = now;
+        }
+        self.check(generation)?;
+        let vault = session.vault.as_mut().map_err(|e| *e)?;
+        let reply = op(vault);
+        if self.check(generation).is_err() {
+            vault.lock();
+            return Err(Error::Locked);
+        }
+        if transition && reply.is_ok() {
+            let next = generation.wrapping_add(1);
+            if self
+                .epoch
+                .compare_exchange(generation, next, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                vault.lock();
+                return Err(Error::Locked);
+            }
+            session.generation = next;
+        }
+        reply
+    }
+
+    fn require_open(&self, generation: u64) -> Result<()> {
+        self.run(generation, false, |vault| {
+            if vault.status() == "open" {
+                Ok(())
+            } else {
+                Err(Error::Locked)
+            }
+        })
+    }
+
+    fn copy(
+        &self,
+        app: &AppHandle,
+        generation: u64,
+        vault: &mut Vault,
+        secret: Secret,
+    ) -> Result<Reply> {
+        let mut pending = self.clipboard.lock().map_err(|_| Error::Io)?;
+        self.check(generation)?;
+        if vault.status() != "open" {
+            return Err(Error::Locked);
+        }
+        app.clipboard()
+            .write_secret(secret.0.as_str())
+            .map_err(|_| Error::Io)?;
+        *pending = Some(PendingClear {
+            deadline: Instant::now() + CLIP_LIFETIME,
+            digest: Zeroizing::new(Sha256::digest(secret.as_bytes()).into()),
+        });
+        Ok(Reply::Done)
+    }
+
+    fn tick(&self, app: &AppHandle) {
+        if let Ok(mut session) = self.session.try_lock() {
+            if let Ok(vault) = &mut session.vault {
+                vault.status();
+            }
+        }
+        self.clear_clipboard(app, false);
+    }
+
+    // Never read the clipboard on the event loop. A newer write from this app
+    // resets the timer. Another app's changed contents must be left untouched.
+    fn clear_clipboard(&self, app: &AppHandle, force: bool) {
+        let Ok(mut pending) = self.clipboard.lock() else {
+            return;
+        };
+        if !force
+            && !pending
+                .as_ref()
+                .is_some_and(|clip| Instant::now() >= clip.deadline)
+        {
+            return;
+        }
+        if let Some(clip) = pending.take() {
+            if let Ok(text) = app.clipboard().read_text().map(Zeroizing::new) {
+                let current = Zeroizing::<[u8; 32]>::new(Sha256::digest(text.as_bytes()).into());
+                if *current == *clip.digest {
+                    let _ = app.clipboard().clear();
+                }
+            }
+        }
+    }
+}
+
+fn pick_input(app: &AppHandle) -> Result<PathBuf> {
+    app.dialog()
+        .file()
+        .add_filter("Secret Vault", &["pvault", "json", "csv"])
+        .blocking_pick_file()
+        .ok_or(Error::Cancelled)?
+        .into_path()
+        .map_err(|_| Error::Unsupported)
+}
+
+fn pick_output(app: &AppHandle, format: &str) -> Result<PathBuf> {
+    let extension = match format {
+        "encrypted" => "pvault",
+        "json" => "json",
+        "csv" => "csv",
+        _ => return Err(Error::Unsupported),
+    };
+    let mut path = app
+        .dialog()
+        .file()
+        .add_filter("Secret Vault", &[extension])
+        .set_file_name(format!("secret-vault.{extension}"))
+        .blocking_save_file()
+        .ok_or(Error::Cancelled)?
+        .into_path()
+        .map_err(|_| Error::Unsupported)?;
+    if path.extension().is_none() {
+        path.set_extension(extension);
+    }
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(path)
+}
+
+fn read_input(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    if !fs::metadata(path).map_err(|_| Error::Io)?.is_file() {
+        return Err(Error::Invalid);
+    }
+    let mut file = File::open(path).map_err(|_| Error::Io)?;
+    let meta = file.metadata().map_err(|_| Error::Io)?;
+    if !meta.is_file() || !(1..=MAX_FILE).contains(&meta.len()) {
+        return Err(Error::Invalid);
+    }
+    let len = meta.len() as usize;
+    let mut bytes = Zeroizing::new(Vec::new());
+    bytes.try_reserve_exact(len).map_err(|_| Error::Io)?;
+    bytes.resize(len, 0);
+    file.read_exact(&mut bytes).map_err(|_| Error::Io)?;
+    // Reject a file that grew after the metadata check.
+    let mut end = Zeroizing::new([0u8]);
+    if file.read(&mut end[..]).map_err(|_| Error::Io)? != 0 {
+        return Err(Error::Invalid);
+    }
+    Ok(bytes)
+}
+
+fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Result<()> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_FILE {
+        return Err(Error::Invalid);
+    }
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut opts, 0);
+    check()?;
+    let mut file = opts.open(path).map_err(|_| Error::Io)?;
+    let result = (|| {
+        for chunk in bytes.chunks(64 * 1024) {
+            check()?;
+            file.write_all(chunk).map_err(|_| Error::Io)?;
+        }
+        file.sync_all().map_err(|_| Error::Io)?;
+        check()
+    })();
+    if result.is_err() {
+        // Truncate the handle we created, never unlink a potentially substituted path.
+        let _ = file.set_len(0);
+        let _ = file.sync_all();
+    }
+    result
+}
+
+fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> Result<Reply> {
+    // Do not hold the vault lock while a native picker is visible or waiting on disk.
+    let request = match request {
+        Request::ImportFile { password } => {
+            bridge.require_open(epoch)?;
+            let path = pick_input(app)?;
+            bridge.require_open(epoch)?;
+            let bytes = read_input(&path)?;
+            return bridge.run(epoch, false, |v| {
+                v.import_checked(&bytes, password.as_deref(), || bridge.check(epoch))
+                    .map(Reply::Imported)
+            });
+        }
+        Request::ExportFile {
+            format,
+            master,
+            password,
+            ids,
+        } => {
+            bridge.require_open(epoch)?;
+            let path = pick_output(app, &format)?;
+            let bytes = bridge.run(epoch, false, |v| {
+                v.export(&format, &master, password.as_deref(), ids.as_deref())
+            })?;
+            drop((master, password));
+            write_new(&path, &bytes, || bridge.require_open(epoch))?;
+            return Ok(Reply::Done);
+        }
+        other => other,
+    };
+    let transition = matches!(
+        request,
+        Request::Unlock { .. } | Request::Create { .. } | Request::ChangeMaster { .. }
+    );
+    bridge.run(epoch, transition, |v| match request {
+        Request::Status => Ok(Reply::Status(v.status())),
+        Request::Create { master } => v.create(&master).map(Reply::State),
+        Request::Unlock { master } => v.unlock(&master).map(Reply::State),
+        Request::ChangeMaster { master, password } => {
+            v.change_master(&master, &password)?;
+            drop((master, password));
+            v.lock();
+            bridge.clear_clipboard(app, true);
+            Ok(Reply::Done)
+        }
+        Request::List => v.list().map(Reply::State),
+        Request::Lock => {
+            v.lock();
+            Ok(Reply::Done)
+        }
+        Request::Touch => {
+            v.touch()?;
+            Ok(Reply::Done)
+        }
+        Request::Save { draft, id, master } => v
+            .save(*draft, id.as_deref(), master.as_deref())
+            .map(Reply::State),
+        Request::Remove { id, master } => v.remove(&id, &master).map(Reply::State),
+        Request::Favorite { id, enabled } => v.favorite(&id, enabled).map(Reply::State),
+        Request::Order { view, ids } => v.order(&view, ids).map(Reply::State),
+        Request::Sort { view, mode } => v.sort(&view, &mode).map(Reply::State),
+        Request::Reveal { id, field, master } => {
+            let value = Secret(v.reveal(&id, &field, &master)?);
+            if v.status() != "open" {
+                return Err(Error::Locked);
+            }
+            Ok(Reply::Revealed(value))
+        }
+        Request::Copy { id, field, master } => {
+            let text = Secret(v.reveal(&id, &field, &master)?);
+            drop(master);
+            bridge.copy(app, epoch, v, text)
+        }
+        Request::Totp { id } => v.totp(&id).map(Reply::Code),
+        Request::CopyTotp { id } => {
+            let mut code = v.totp(&id)?;
+            bridge.copy(app, epoch, v, Secret(std::mem::take(&mut code.code)))
+        }
+        Request::ImportFile { .. } | Request::ExportFile { .. } => Err(Error::Invalid),
+    })
+}
+
+#[tauri::command]
+async fn vault(app: AppHandle, webview: tauri::Webview, request: Request) -> Result<Reply> {
+    if webview.label() != "main" || webview.window().label() != "main" {
+        return Err(Error::Locked);
+    }
+    let bridge = app.state::<Bridge>();
+    let epoch = if matches!(request, Request::Lock) {
+        bridge.revoke()
+    } else {
+        bridge.current()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        dispatch(&app, &app.state::<Bridge>(), epoch, request)
+    })
+    .await
+    .map_err(|_| Error::Storage)?
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            app.manage(Bridge::new(&handle));
+            thread::Builder::new()
+                .name("vault-expiry".into())
+                .spawn(move || loop {
+                    thread::sleep(Duration::from_secs(1));
+                    let bridge = handle.state::<Bridge>();
+                    if bridge.closing.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    bridge.tick(&handle);
+                })?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let Some(bridge) = window.try_state::<Bridge>() else {
+                return;
+            };
+            let destroyed = matches!(event, WindowEvent::Destroyed);
+            if destroyed {
+                bridge.closing.store(true, Ordering::SeqCst);
+            }
+            let lock = destroyed || matches!(event, WindowEvent::CloseRequested { .. });
+            #[cfg(mobile)]
+            let lock = lock || matches!(event, WindowEvent::Suspended);
+            if lock {
+                bridge.revoke();
+                if let Ok(mut session) = bridge.session.try_lock() {
+                    if let Ok(vault) = &mut session.vault {
+                        vault.lock();
+                    }
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![vault])
+        .run(tauri::generate_context!());
+    if result.is_err() {
+        eprintln!("Secret Vault could not start.");
+        std::process::exit(1);
+    }
+}

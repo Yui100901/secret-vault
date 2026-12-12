@@ -1,0 +1,26 @@
+[package]
+name = "secret-vault"
+version = "0.1.0-alpha.1"
+edition = "2021"
+publish = false
+
+[lib]
+name = "secret_vault_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2.5"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+zeroize = "1"
+sha2 = "0.10"
+vault-core = { path = "../crates/vault-core" }
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

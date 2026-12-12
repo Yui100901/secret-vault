@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Only the local main window can call the vault command.",
+  "windows": ["main"],
+  "permissions": ["allow-vault"]
+}
