@@ -1,0 +1,4 @@
+name,url,username,password
+测试文档,https://docs.example.test,owner,TEST_ONLY_D
+测试文档 2,https://docs.example.test:8443,owner,TEST_ONLY_E
+测试邮箱,https://mail.example.test/new,lin,TEST_ONLY_F

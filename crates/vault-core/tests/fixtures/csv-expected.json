@@ -1,0 +1,26 @@
+{
+  "01-chromium.csv": [
+    "new",
+    "new",
+    "new",
+    "batch_duplicate",
+    "conflict",
+    "invalid"
+  ],
+  "02-edge-like.csv": [
+    "new",
+    "new",
+    "conflict"
+  ],
+  "03-firefox.csv": [
+    "new",
+    "conflict"
+  ],
+  "04-aliases.csv": [
+    "new",
+    "new"
+  ],
+  "05-needs-mapping.csv": [
+    "mapping_required"
+  ]
+}

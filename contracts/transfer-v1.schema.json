@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "个人密码本完整迁移协议 v1（明文，限离线校验）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "exportedAt",
+    "layout",
+    "entries"
+  ],
+  "properties": {
+    "format": {
+      "const": "personal-vault"
+    },
+    "version": {
+      "const": 1
+    },
+    "exportedAt": {
+      "$ref": "#/$defs/utc"
+    },
+    "layout": {
+      "$ref": "#/$defs/layout"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "minLength": 32,
+      "maxLength": 32
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "mode": {
+      "enum": [
+        "manual",
+        "nameAsc",
+        "updatedDesc"
+      ]
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allIds",
+        "favoriteIds",
+        "allMode",
+        "favoritesMode"
+      ],
+      "properties": {
+        "allIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "favoriteIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "uniqueItems": true
+        },
+        "allMode": {
+          "$ref": "#/$defs/mode"
+        },
+        "favoritesMode": {
+          "$ref": "#/$defs/mode"
+        }
+      }
+    },
+    "namedKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "usedAt"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "otp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secret",
+        "issuer",
+        "account",
+        "algorithm",
+        "digits",
+        "period"
+      ],
+      "properties": {
+        "secret": {
+          "type": "string",
+          "pattern": "^[A-Z2-7]+$",
+          "minLength": 1
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "algorithm": {
+          "enum": [
+            "SHA1",
+            "SHA256",
+            "SHA512"
+          ]
+        },
+        "digits": {
+          "enum": [
+            6,
+            8
+          ]
+        },
+        "period": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "value",
+        "sensitive"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sensitive": {
+          "type": "boolean"
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "aliases",
+        "urls",
+        "username",
+        "email",
+        "phone",
+        "password",
+        "keys",
+        "totp",
+        "backupCodes",
+        "note",
+        "sensitiveNote",
+        "fields",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "username": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/namedKey"
+          }
+        },
+        "totp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/otp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backupCodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/code"
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "sensitiveNote": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "createdAt": {
+          "$ref": "#/$defs/utc"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/utc"
+        }
+      }
+    }
+  }
+}

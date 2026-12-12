@@ -1,0 +1,9 @@
+﻿name,url,username,password,note
+示例邮箱,https://mail.example.test/login,lin,"  test,only""01  ","第一行
+第二行，含 ""引号"""
+示例代码库,https://code.example.test/login,lin,TEST_ONLY_B,
+独立应用,https://app.example.test/,,000042,无用户名
+示例邮箱,https://mail.example.test/login,lin,"  test,only""01  ","第一行
+第二行，含 ""引号"""
+另一个入口,https://mail.example.test/sso,lin,TEST_ONLY_C,同站同名，密码不同
+示例空行,,,,

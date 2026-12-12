@@ -1,0 +1,351 @@
+//! SQLite sees only opaque envelopes, random identifiers and version metadata.
+use crate::{crypto::Header, Error, Result};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, TransactionBehavior};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub revision: u64,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    pub header: Header,
+    pub layout: Row,
+    pub entries: BTreeMap<[u8; 16], Row>,
+}
+
+pub(crate) struct Store {
+    db: Connection,
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(err: rusqlite::Error) -> Self {
+        use rusqlite::Error as SqlError;
+        // Never forward SQL, paths or bound values across the command boundary.
+        match err {
+            SqlError::InvalidColumnType(..)
+            | SqlError::IntegralValueOutOfRange(..)
+            | SqlError::FromSqlConversionFailure(..)
+            | SqlError::QueryReturnedNoRows => Self::Corrupt,
+            _ => match err.sqlite_error_code() {
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::Conflict,
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Self::Corrupt,
+                Some(ErrorCode::ConstraintViolation) => Self::Invalid,
+                _ => Self::Storage,
+            },
+        }
+    }
+}
+
+impl Store {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        // Treat the path as a filesystem path, never as a SQLite URI with options.
+        let mut db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF;
+             PRAGMA foreign_keys=ON;
+             PRAGMA temp_store=MEMORY;
+             PRAGMA synchronous=EXTRA;
+             PRAGMA secure_delete=ON;",
+        )?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            0 => {
+                let empty: bool =
+                    tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)", [], |r| {
+                        r.get(0)
+                    })?;
+                if !empty {
+                    return Err(Error::Corrupt);
+                }
+                tx.execute_batch(include_str!("../sql/001_init.sql"))?;
+                tx.execute_batch(include_str!("../sql/002_layout.sql"))?;
+            }
+            2 => {
+                let check: String = tx.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+                let valid: bool = tx.query_row(
+                    "SELECT count(*)=3 FROM sqlite_schema WHERE type='table'
+                     AND name IN ('vault_header','vault_layout','entries')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !valid || check != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+                    return Err(Error::Corrupt);
+                }
+            }
+            // A v1 database needs a real, encrypted layout from an unlocked session.
+            _ => return Err(Error::Corrupt),
+        }
+        tx.commit()?;
+        db.execute_batch("PRAGMA journal_mode=DELETE;")?;
+        Ok(Self { db })
+    }
+
+    pub(crate) fn load(&self) -> Result<Option<Snapshot>> {
+        // A deferred read transaction keeps all three SELECTs on the same version.
+        let tx = self.db.unchecked_transaction()?;
+        let snapshot = read_snapshot(&tx)?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn commit(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Also detects concurrent header rotation, deleted rows and layout-only edits.
+        if read_snapshot(&tx)?.as_ref() != old {
+            return Err(Error::Conflict);
+        }
+        match old {
+            None => initialize(&tx, new)?,
+            Some(previous) => update(&tx, previous, new)?,
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn read_snapshot(db: &Connection) -> Result<Option<Snapshot>> {
+    let counts: (u64, u64, bool) = db.query_row(
+        "SELECT (SELECT count(*) FROM vault_header), (SELECT count(*) FROM vault_layout),
+                EXISTS (SELECT 1 FROM entries)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    match counts {
+        (0, 0, false) => return Ok(None),
+        (1, 1, _) => {}
+        _ => return Err(Error::Corrupt),
+    }
+    let header = db.query_row(
+        "SELECT vault_id, salt, daily_box, reveal_box FROM vault_header
+         WHERE slot=1 AND format_version=1 AND kdf_profile=1",
+        [],
+        |r| {
+            Ok(Header {
+                vault_id: r.get(0)?,
+                salt: r.get(1)?,
+                daily_box: r.get(2)?,
+                reveal_box: r.get(3)?,
+            })
+        },
+    )?;
+    let encrypted = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
+        Ok(Row {
+            revision: r.get(0)?,
+            data: r.get(1)?,
+        })
+    };
+    let layout = db.query_row(
+        "SELECT revision, layout_box FROM vault_layout WHERE vault_slot=1",
+        [],
+        encrypted,
+    )?;
+    let mut stmt = db.prepare("SELECT revision, record_box, id FROM entries")?;
+    let entries = stmt
+        .query_map([], |r| Ok((r.get(2)?, encrypted(r)?)))?
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    Ok(Some(Snapshot {
+        header,
+        layout,
+        entries,
+    }))
+}
+
+fn one(rows: usize) -> Result<()> {
+    if rows != 1 {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
+fn initialize(db: &Connection, new: &Snapshot) -> Result<()> {
+    let h = &new.header;
+    one(db.execute(
+        "INSERT INTO vault_header(slot, vault_id, format_version, kdf_profile, salt, daily_box, reveal_box)
+         VALUES(1,?1,1,1,?2,?3,?4)",
+        params![h.vault_id, h.salt, h.daily_box, h.reveal_box],
+    )?)?;
+    one(db.execute(
+        "INSERT INTO vault_layout(vault_slot, revision, layout_box) VALUES(1,?1,?2)",
+        params![new.layout.revision, new.layout.data],
+    )?)?;
+    for (id, row) in &new.entries {
+        insert_entry(db, id, row)?;
+    }
+    Ok(())
+}
+
+fn insert_entry(db: &Connection, id: &[u8; 16], row: &Row) -> Result<()> {
+    one(db.execute(
+        "INSERT INTO entries(id, revision, record_box) VALUES(?1,?2,?3)",
+        params![id, row.revision, row.data],
+    )?)
+}
+
+fn update(db: &Connection, old: &Snapshot, new: &Snapshot) -> Result<()> {
+    if old.header != new.header {
+        let h = &new.header;
+        if h.vault_id != old.header.vault_id
+            || old.layout != new.layout
+            || old.entries != new.entries
+        {
+            return Err(Error::Invalid);
+        }
+        return one(db.execute(
+            "UPDATE vault_header SET salt=?1, daily_box=?2, reveal_box=?3
+             WHERE slot=1 AND vault_id=?4",
+            params![h.salt, h.daily_box, h.reveal_box, h.vault_id],
+        )?);
+    }
+
+    // Entry membership and layout are one atomic change. The core validates
+    // actual membership before sealing the layout, which is opaque here.
+    if old.layout != new.layout {
+        one(db.execute(
+            "UPDATE vault_layout SET revision=?1, layout_box=?2
+             WHERE vault_slot=1 AND revision=?3",
+            params![new.layout.revision, new.layout.data, old.layout.revision],
+        )?)?;
+    } else if old.entries.keys().ne(new.entries.keys()) {
+        return Err(Error::Invalid);
+    }
+
+    // A command may edit/delete one existing item or import new items in bulk.
+    let mut edited = false;
+    for (id, previous) in &old.entries {
+        let next = new.entries.get(id);
+        if next == Some(previous) {
+            continue;
+        }
+        if edited {
+            return Err(Error::Invalid);
+        }
+        edited = true;
+        match next {
+            Some(row) => one(db.execute(
+                "UPDATE entries SET revision=?1, record_box=?2 WHERE id=?3 AND revision=?4",
+                params![row.revision, row.data, id, previous.revision],
+            )?)?,
+            None => one(db.execute(
+                "DELETE FROM entries WHERE id=?1 AND revision=?2",
+                params![id, previous.revision],
+            )?)?,
+        }
+    }
+    for (id, row) in &new.entries {
+        if !old.entries.contains_key(id) {
+            if edited || row.revision != 1 {
+                return Err(Error::Invalid);
+            }
+            insert_entry(db, id, row)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Deliberately fake envelopes: these tests check storage semantics only.
+    fn row(revision: u64, fill: u8) -> Row {
+        Row {
+            revision,
+            data: vec![fill; 48],
+        }
+    }
+
+    fn empty() -> Snapshot {
+        Snapshot {
+            header: Header {
+                vault_id: [1; 16],
+                salt: [2; 16],
+                daily_box: vec![3; 168],
+                reveal_box: vec![4; 72],
+            },
+            layout: row(1, 5),
+            entries: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn two_connections_detect_creation_and_header_conflicts() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let mut a = Store::open(&path)?;
+        let mut b = Store::open(&path)?;
+        assert!(a.load()?.is_none() && b.load()?.is_none());
+        let before = empty();
+        a.commit(None, &before)?;
+        assert_eq!(b.commit(None, &before), Err(Error::Conflict));
+        assert!(b.load()?.as_ref() == Some(&before));
+        let mut after = before.clone();
+        after.header.salt = [6; 16];
+        after.header.daily_box = vec![7; 168];
+        after.header.reveal_box = vec![8; 72];
+        a.commit(Some(&before), &after)?;
+        let mut stale = before.clone();
+        stale.layout = row(2, 9);
+        assert_eq!(b.commit(Some(&before), &stale), Err(Error::Conflict));
+        drop((a, b));
+        assert!(Store::open(&path)?.load()?.as_ref() == Some(&after));
+        Ok(())
+    }
+
+    #[test]
+    fn batch_rollback_and_independent_revisions() -> Result<()> {
+        let mut store = Store::open(Path::new(":memory:"))?;
+        let base = empty();
+        store.commit(None, &base)?;
+        let mut batch = base.clone();
+        batch.entries.insert([1; 16], row(1, 6));
+        assert_eq!(store.commit(Some(&base), &batch), Err(Error::Invalid));
+        batch.layout = row(2, 7);
+        let mut too_short = row(1, 8);
+        too_short.data.truncate(40);
+        batch.entries.insert([2; 16], too_short);
+        // Layout and the first entry have already been written in this transaction.
+        assert_eq!(store.commit(Some(&base), &batch), Err(Error::Invalid));
+        assert!(store.load()?.as_ref() == Some(&base));
+        batch.entries.insert([2; 16], row(1, 8));
+        store.commit(Some(&base), &batch)?;
+
+        let mut edited = batch.clone();
+        edited.entries.insert([1; 16], row(2, 6)); // reused nonce
+        assert_eq!(store.commit(Some(&batch), &edited), Err(Error::Invalid));
+        edited.entries.insert([1; 16], row(3, 9)); // skipped revision
+        assert_eq!(store.commit(Some(&batch), &edited), Err(Error::Invalid));
+        edited.entries.insert([1; 16], row(2, 9));
+        store.commit(Some(&batch), &edited)?;
+        let mut deleted = edited.clone();
+        deleted.entries.remove(&[2; 16]);
+        deleted.layout = row(3, 10);
+        assert_eq!(store.commit(Some(&batch), &deleted), Err(Error::Conflict));
+        store.commit(Some(&edited), &deleted)?;
+        assert!(store.load()?.as_ref() == Some(&deleted));
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_initial_write_and_partial_database_cannot_look_initialized() -> Result<()> {
+        let mut store = Store::open(Path::new(":memory:"))?;
+        let mut bad = empty();
+        bad.layout.data.clear();
+        assert_eq!(store.commit(None, &bad), Err(Error::Invalid));
+        assert!(store.load()?.is_none());
+        store.commit(None, &empty())?;
+        store.db.execute("DELETE FROM vault_layout", [])?;
+        assert!(matches!(store.load(), Err(Error::Corrupt)));
+        Ok(())
+    }
+}

@@ -1,0 +1,125 @@
+//! Secret Vault local core. All untrusted data crosses a typed boundary.
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Error {
+    Auth,
+    Invalid,
+    Locked,
+    Crypto,
+    Corrupt,
+    Storage,
+    Conflict,
+    Unsupported,
+    Cancelled,
+    Io,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+macro_rules! data {
+    ($name:ident { $($field:ident: $t:ty),* $(,)? }) => {
+        #[derive(Default,Clone,Serialize,Deserialize,Zeroize,ZeroizeOnDrop)]
+        #[serde(rename_all="camelCase",deny_unknown_fields)]
+        pub struct $name { $(#[serde(deserialize_with="Deserialize::deserialize")] pub $field:$t),* }
+    }
+}
+
+data!(Entry {
+    id:String, name:String, aliases:Vec<String>, urls:Vec<String>,
+    username:String, email:String, phone:String,
+    password:Option<String>, keys:Vec<KeyValue>, totp:Option<Otp>,
+    backup_codes:Vec<BackupCode>, note:String, sensitive_note:Option<String>,
+    fields:Vec<Field>, created_at:String, updated_at:String,
+});
+data!(KeyValue {
+    label: String,
+    value: String
+});
+data!(Otp {
+    secret: String,
+    issuer: String,
+    account: String,
+    algorithm: String,
+    digits: u32,
+    period: u64
+});
+data!(BackupCode {value:String,used_at:Option<String>});
+data!(Field {
+    label: String,
+    value: String,
+    sensitive: bool
+});
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Layout {
+    pub all_ids: Vec<String>,
+    pub favorite_ids: Vec<String>,
+    pub all_mode: String,
+    pub favorites_mode: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Transfer {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: String,
+    pub layout: Layout,
+    pub entries: Vec<Entry>,
+}
+
+mod crypto;
+mod store;
+
+mod otp;
+mod transfer;
+
+data!(Draft {
+    name:String, aliases:Vec<String>, urls:Vec<String>, username:String, email:String,
+    phone:String, note:String, password:String, keys:Vec<KeyValue>, totp:String,
+    backup_codes:Vec<String>, sensitive_note:String,
+});
+
+/// Public projection. Never return a decrypted Entry to a webview.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub urls: Vec<String>,
+    pub username: String,
+    pub email: String,
+    pub phone: String,
+    pub note: String,
+    pub has_password: bool,
+    pub has_totp: bool,
+    pub has_sensitive_note: bool,
+    pub key_labels: Vec<String>,
+    pub backup_count: usize,
+    pub updated_at: String,
+}
+#[derive(Serialize)]
+pub struct State {
+    pub entries: Vec<Account>,
+    pub layout: Layout,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Code {
+    pub code: String,
+    pub expires_at: u64,
+}
+#[derive(Serialize)]
+pub struct ImportResult {
+    pub state: State,
+    pub added: usize,
+    pub skipped: usize,
+}
+
+mod records;
+mod vault;
+pub use vault::Vault;
