@@ -412,6 +412,7 @@ fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> R
         Request::List => v.list().map(Reply::State),
         Request::Lock => {
             v.lock();
+            bridge.clear_clipboard(app, true);
             Ok(Reply::Done)
         }
         Request::Touch => {
@@ -514,3 +515,6 @@ pub fn run() {
         std::process::exit(1);
     }
 }
+
+#[cfg(test)]
+mod tests;

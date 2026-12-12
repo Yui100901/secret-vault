@@ -43,3 +43,4 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:desktop:debug
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
