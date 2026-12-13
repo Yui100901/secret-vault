@@ -294,8 +294,22 @@ async function exercise(page, child) {
       await fill('filePassword', backupPassword)
       await fill('repeat', backupPassword)
       await fill('master', master)
-      await selectFile('验证并导出', backup)
-      const bytes = await readFile(backup)
+      // Enter the basename as a user would and let the selected format append .pvault.
+      await selectFile('验证并导出', backup.slice(0, -'.pvault'.length))
+      stage = 'verify encrypted backup on disk'
+      let bytes
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          bytes = await readFile(backup)
+          break
+        } catch (error) {
+          if (attempt === 9 || !['EBUSY', 'EACCES', 'ENOENT'].includes(error.code)) {
+            stage += ' / ' + (error.code ?? 'read failed')
+            throw error
+          }
+          await delay(250)
+        }
+      }
       check(bytes.length > 77 && bytes.subarray(0, 8).toString() === 'PVLTFILE')
       for (const [, value] of secrets) check(!bytes.includes(value))
     }

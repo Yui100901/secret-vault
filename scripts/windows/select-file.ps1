@@ -27,6 +27,7 @@ public static class VaultPicker {
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr arg, string text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)] static extern IntPtr ReadText(IntPtr hwnd, uint msg, IntPtr arg, StringBuilder text, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr arg, IntPtr data);
     static string Class(IntPtr hwnd) {
         var name = new StringBuilder(128);
@@ -66,10 +67,16 @@ public static class VaultPicker {
         }, IntPtr.Zero);
         State = "controls" + ids;
         if (input == IntPtr.Zero || !IsWindowEnabled(input)) return false;
+        // The Save dialog asynchronously populates its default filename on opening.
+        Thread.Sleep(700);
         State = "set filename";
         IntPtr result;
-        if (SendMessageTimeout(input, 0x000C, IntPtr.Zero, path, 2, 2000, out result) == IntPtr.Zero) return false;
-        Thread.Sleep(200);
+        if (SendMessageTimeout(input, 0x000C, IntPtr.Zero, "", 2, 2000, out result) == IntPtr.Zero) return false;
+        if (SendMessageTimeout(input, 0x00C2, IntPtr.Zero, path, 2, 2000, out result) == IntPtr.Zero) return false; // EM_REPLACESEL
+        Thread.Sleep(350);
+        var text = new StringBuilder(1024);
+        if (ReadText(input, 0x000D, (IntPtr)text.Capacity, text, 2, 2000, out result) == IntPtr.Zero ||
+            text.ToString() != path) return false; // WM_GETTEXT
         State = "confirm filename";
         if (ok != IntPtr.Zero && IsWindowEnabled(ok)) {
             PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
