@@ -17,7 +17,7 @@
 准备 Node.js 24、pnpm 11.25.0、Rust 稳定版、JDK 21 和 [Android SDK 命令行工具](https://developer.android.com/tools)。设置 `ANDROID_HOME` 与 `JAVA_HOME`，将 SDK 命令行工具和 JDK 的 `bin` 目录加入 PATH。以下命令在仓库根目录的 Bash 中运行。
 
 ```sh
-sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358" "platform-tools"
+sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "platform-tools"
 export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 rustup target add aarch64-linux-android
 pnpm install --frozen-lockfile
