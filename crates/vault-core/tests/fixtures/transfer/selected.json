@@ -1,0 +1,98 @@
+{
+  "format": "personal-vault",
+  "version": 1,
+  "exportedAt": "2026-12-12T02:03:04Z",
+  "layout": {
+    "allIds": [
+      "00000000000000000000000000000001",
+      "00000000000000000000000000000003"
+    ],
+    "favoriteIds": [
+      "00000000000000000000000000000003",
+      "00000000000000000000000000000001"
+    ],
+    "allMode": "manual",
+    "favoritesMode": "manual"
+  },
+  "entries": [
+    {
+      "id": "00000000000000000000000000000001",
+      "name": "示例邮箱",
+      "aliases": [
+        "主邮箱",
+        "注册专用"
+      ],
+      "urls": [
+        "https://mail.example.test/",
+        "https://accounts.example.test/profile"
+      ],
+      "username": "demo-lin",
+      "email": "lin@example.test",
+      "phone": "+1 202-555-0100",
+      "password": "  DEMO,\"only\"  ",
+      "keys": [
+        {
+          "label": "应用专用密钥",
+          "value": "DEMO_KEY_NOT_REAL"
+        }
+      ],
+      "totp": {
+        "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        "issuer": "Example",
+        "account": "lin@example.test",
+        "algorithm": "SHA1",
+        "digits": 6,
+        "period": 30
+      },
+      "backupCodes": [
+        {
+          "value": "0012-0034",
+          "usedAt": null
+        },
+        {
+          "value": "0000-0002",
+          "usedAt": "2026-12-05T08:00:00Z"
+        }
+      ],
+      "note": "虚构样例\n仅用于本机测试",
+      "sensitiveNote": "测试恢复提示",
+      "fields": [
+        {
+          "label": "区域",
+          "value": "测试区",
+          "sensitive": false
+        },
+        {
+          "label": "应用口令",
+          "value": "DEMO-ONLY",
+          "sensitive": true
+        }
+      ],
+      "createdAt": "2026-12-01T08:00:00Z",
+      "updatedAt": "2026-12-05T08:00:00Z"
+    },
+    {
+      "id": "00000000000000000000000000000003",
+      "name": "演示密钥",
+      "aliases": [],
+      "urls": [],
+      "username": "",
+      "email": "",
+      "phone": "",
+      "password": null,
+      "keys": [
+        {
+          "label": "只读访问",
+          "value": "SAMPLE-THREE"
+        }
+      ],
+      "totp": null,
+      "backupCodes": [],
+      "note": "",
+      "sensitiveNote": null,
+      "fields": [],
+      "createdAt": "2026-12-03T08:00:00Z",
+      "updatedAt": "2026-12-03T08:00:00Z"
+    }
+  ]
+}

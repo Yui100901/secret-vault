@@ -1,0 +1,296 @@
+//! Public API tests with real SQLite files, KDF and encryption. All data is fictional.
+use serde_json::Value;
+use tempfile::tempdir;
+use vault_core::{Draft, Error, KeyValue, Result, Vault};
+
+const MASTER: &str = " Demo master / 仅供测试 2026! ";
+const WRONG: &str = "Wrong password for tests only";
+const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+const PASSWORD: &str = "  test-only,\"123\"  ";
+const TOKEN: &str = "fake-api-token-2026";
+const RECOVERY: &str = "0011-2233";
+const PRIVATE: &str = "测试专用恢复提示";
+const ALL: &[u8] = include_bytes!("fixtures/transfer/all.json");
+const SELECTED: &[u8] = include_bytes!("fixtures/transfer/selected.json");
+
+fn account() -> Draft {
+    Draft {
+        name: "测试账号".into(),
+        aliases: vec!["主账户".into()],
+        urls: vec!["https://example.test/login".into()],
+        username: "someone@example.test".into(),
+        email: String::new(),
+        phone: "001 000 0000".into(),
+        note: "普通备注".into(),
+        password: PASSWORD.into(),
+        keys: vec![KeyValue {
+            label: "服务密钥".into(),
+            value: TOKEN.into(),
+        }],
+        totp: SEED.into(),
+        backup_codes: vec![RECOVERY.into(), "3344-5566".into()],
+        sensitive_note: PRIVATE.into(),
+    }
+}
+
+fn excludes(bytes: &[u8], values: &[&str]) {
+    for value in values {
+        assert!(
+            !bytes.windows(value.len()).any(|w| w == value.as_bytes()),
+            "unexpected plaintext in serialized data"
+        );
+    }
+}
+
+#[test]
+fn create_reopen_reauthenticate_edit_and_lock() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("vault.sqlite");
+    let secrets = [MASTER, "test-only,", TOKEN, SEED, RECOVERY, PRIVATE];
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(vault.status(), "empty");
+    assert!(vault.create(MASTER)?.entries.is_empty());
+    assert_eq!(vault.status(), "open");
+    let saved = vault.save(account(), None, None)?;
+    let id = &saved.layout.all_ids[0];
+    let summary = serde_json::to_value(&saved).unwrap();
+    assert_eq!(summary["entries"][0]["hasPassword"], true);
+    assert_eq!(summary["entries"][0]["backupCount"], 2);
+    assert_eq!(summary["entries"][0]["keyLabels"][0], "服务密钥");
+    excludes(&serde_json::to_vec(&saved).unwrap(), &secrets);
+    drop(vault);
+    let disk = std::fs::read(&path).unwrap();
+    excludes(&disk, &secrets);
+    excludes(&disk, &["someone@example.test", "普通备注", "测试账号"]);
+
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(vault.status(), "locked");
+    assert_eq!(vault.unlock(MASTER.trim()).err(), Some(Error::Auth));
+    assert_eq!(vault.list().err(), Some(Error::Locked));
+    assert_eq!(vault.unlock(MASTER)?.layout.all_ids, saved.layout.all_ids);
+
+    // Reading a code needs only a daily session. Reading the seed must reauthenticate.
+    let otp = serde_json::to_value(vault.totp(id)?).unwrap();
+    let code = otp["code"].as_str().unwrap();
+    assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+    assert_eq!(otp["expiresAt"].as_u64().unwrap() % 30, 0);
+    excludes(&serde_json::to_vec(&otp).unwrap(), &secrets);
+    assert_eq!(vault.reveal(id, "totp", WRONG).err(), Some(Error::Auth));
+    assert_eq!(vault.reveal(id, "totp", MASTER)?, SEED);
+    assert_eq!(vault.reveal(id, "password", WRONG).err(), Some(Error::Auth));
+
+    // Blank secret fields in the edit form retain the previous protected values.
+    let mut edit = Draft::default();
+    edit.username = "updated@example.test".into();
+    edit.name = "更名后的账号".into();
+    vault.save(edit.clone(), Some(id), None)?;
+    assert_eq!(vault.reveal(id, "password", MASTER)?, PASSWORD);
+    assert_eq!(vault.reveal(id, "key:0", MASTER)?, TOKEN);
+    assert!(vault.reveal(id, "backupCodes", MASTER)?.contains(RECOVERY));
+    assert_eq!(vault.reveal(id, "sensitiveNote", MASTER)?, PRIVATE);
+    edit.password = "New test-only password".into();
+    assert!(vault.save(edit.clone(), Some(id), None).is_err());
+    vault.save(edit, Some(id), Some(MASTER))?;
+    assert_eq!(
+        vault.reveal(id, "password", MASTER)?,
+        "New test-only password"
+    );
+    vault.lock();
+    assert_eq!(vault.status(), "locked");
+    assert_eq!(vault.totp(id).err(), Some(Error::Locked));
+    assert_eq!(
+        vault.reveal(id, "password", MASTER).err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(
+        vault.export("json", MASTER, None, None).err(),
+        Some(Error::Locked)
+    );
+    Ok(())
+}
+
+#[test]
+fn all_and_favorites_keep_distinct_manual_orders() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut vault = Vault::open(&dir.path().join("orders.sqlite"))?;
+    vault.create(MASTER)?;
+    let mut malformed: Value = serde_json::from_slice(ALL).unwrap();
+    malformed["layout"]["allIds"][1] = malformed["layout"]["allIds"][0].clone();
+    assert!(vault
+        .import(&serde_json::to_vec(&malformed).unwrap(), None)
+        .is_err());
+    assert!(vault.list()?.entries.is_empty());
+
+    vault.import(ALL, None)?;
+    let initial = vault.list()?;
+    let ids = &initial.layout.all_ids;
+    assert_eq!(ids.len(), 3);
+    let (a, b, c) = (&ids[0], &ids[1], &ids[2]);
+    assert_eq!(initial.layout.favorite_ids, [c.clone(), a.clone()]);
+    vault.favorite(c, false)?;
+    let starred = vault.favorite(c, true)?;
+    assert_eq!(&starred.layout.all_ids, ids);
+    assert_eq!(starred.layout.favorite_ids, [a.clone(), c.clone()]);
+
+    let manual = vec![b.clone(), a.clone(), c.clone()];
+    let favorites = vec![c.clone(), a.clone()];
+    let reordered = vault.order("all", manual.clone())?;
+    assert_eq!(reordered.layout.favorite_ids, starred.layout.favorite_ids);
+    assert!(vault
+        .order("favorites", vec![a.clone(), a.clone()])
+        .is_err());
+    assert!(vault.order("all", favorites.clone()).is_err());
+    vault.sort("all", "nameAsc")?;
+    assert!(vault.order("all", ids.clone()).is_err());
+    let changed = vault.order("favorites", favorites.clone())?;
+    assert_eq!(changed.layout.all_ids, manual);
+    assert_eq!(changed.layout.all_mode, "nameAsc");
+    vault.sort("favorites", "updatedDesc")?;
+    vault.lock();
+    let restored = vault.unlock(MASTER)?;
+    assert_eq!(restored.layout.favorites_mode, "updatedDesc");
+    assert_eq!(restored.layout.all_mode, "nameAsc");
+    assert_eq!(restored.layout.favorite_ids, favorites);
+    assert_eq!(vault.sort("all", "manual")?.layout.all_ids, manual);
+    assert_eq!(vault.remove(c, WRONG).err(), Some(Error::Auth));
+    assert_eq!(vault.list()?.entries.len(), 3);
+    let deleted = vault.remove(c, MASTER)?;
+    assert_eq!(deleted.layout.all_ids, [b.clone(), a.clone()]);
+    assert_eq!(deleted.layout.favorite_ids, std::slice::from_ref(a));
+    Ok(())
+}
+
+#[test]
+fn browser_import_is_repeatable_and_preserves_exact_credentials() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut vault = Vault::open(&dir.path().join("browser.sqlite"))?;
+    vault.create(MASTER)?;
+    let fixtures: &[(&[u8], usize, usize)] = &[
+        (include_bytes!("fixtures/csv/01-chromium.csv"), 3, 3),
+        (include_bytes!("fixtures/csv/02-edge-like.csv"), 2, 1),
+        (include_bytes!("fixtures/csv/03-firefox.csv"), 1, 1),
+        (include_bytes!("fixtures/csv/04-aliases.csv"), 2, 0),
+    ];
+    for &(bytes, added, skipped) in fixtures {
+        let result = serde_json::to_value(vault.import(bytes, None)?).unwrap();
+        assert_eq!(result["added"], added);
+        assert_eq!(result["skipped"], skipped);
+        excludes(
+            &serde_json::to_vec(&result).unwrap(),
+            &["TEST_ONLY_", "test,only", "第一行"],
+        );
+    }
+    vault.import(fixtures[0].0, None)?;
+    assert!(vault
+        .import(include_bytes!("fixtures/csv/05-needs-mapping.csv"), None)
+        .is_err());
+    assert_eq!(vault.list()?.entries.len(), 8);
+    let bytes = vault.export("csv", MASTER, None, None)?;
+    excludes(
+        &bytes,
+        &["第一行", "TEST_ONLY_C", "TEST_ONLY_F", "TEST_ONLY_H"],
+    );
+    let mut reader = csv::Reader::from_reader(bytes.as_slice());
+    let records = reader.records().collect::<csv::Result<Vec<_>>>().unwrap();
+    assert_eq!(records.len(), 8);
+    let passwords: Vec<_> = records.iter().map(|r| &r[3]).collect();
+    for expected in ["  test,only\"01  ", "000042", "  0123"] {
+        assert!(passwords.contains(&expected));
+    }
+    Ok(())
+}
+
+#[test]
+fn protected_subset_round_trips_between_vaults_and_rejects_damage() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut source = Vault::open(&dir.path().join("source.sqlite"))?;
+    source.create(MASTER)?;
+    source.import(ALL, None)?;
+    let expected: Value = serde_json::from_slice(SELECTED).unwrap();
+    let ids: Vec<String> = serde_json::from_value(expected["layout"]["allIds"].clone()).unwrap();
+    assert_eq!(
+        source.export("json", WRONG, None, None).err(),
+        Some(Error::Auth)
+    );
+    let pass = "Separate file password, sample only";
+    let mut encrypted = source.export("encrypted", MASTER, Some(pass), Some(&ids))?;
+    assert!(encrypted.starts_with(b"PVLTFILE"));
+    excludes(
+        &encrypted,
+        &[MASTER, pass, SEED, "demo-lin", "DEMO_KEY_NOT_REAL"],
+    );
+
+    let mut dst = Vault::open(&dir.path().join("restored.sqlite"))?;
+    dst.create(WRONG)?;
+    assert_eq!(
+        dst.import(&encrypted, Some(MASTER)).err(),
+        Some(Error::Auth)
+    );
+    *encrypted.last_mut().unwrap() ^= 1;
+    assert!(dst.import(&encrypted, Some(pass)).is_err());
+    assert!(dst.list()?.entries.is_empty());
+    *encrypted.last_mut().unwrap() ^= 1;
+    dst.import(&encrypted, Some(pass))?;
+    let exported = dst.export("json", WRONG, None, None)?;
+    let restored: Value = serde_json::from_slice(&exported).unwrap();
+    assert_eq!(restored["layout"], expected["layout"]);
+    assert_eq!(restored["entries"], expected["entries"]);
+
+    // The fixture was encrypted outside this implementation.
+    let mut external = Vault::open(&dir.path().join("external.sqlite"))?;
+    external.create(MASTER)?;
+    external.import(
+        include_bytes!("fixtures/transfer/selected.pvault"),
+        Some("DEMO-ONLY.2026-fake"),
+    )?;
+    assert_eq!(external.list()?.layout.all_ids, ids);
+    assert_eq!(external.reveal(&ids[0], "totp", MASTER)?, SEED);
+    Ok(())
+}
+
+#[test]
+fn change_master_locks_and_keeps_existing_fields() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("rotate.sqlite");
+    let mut vault = Vault::open(&path)?;
+    vault.create(MASTER)?;
+    let state = vault.save(account(), None, None)?;
+    let id = &state.layout.all_ids[0];
+    let fresh = "New test-only master password";
+    assert_eq!(vault.change_master(WRONG, fresh), Err(Error::Auth));
+    assert_eq!(vault.change_master(MASTER, "short"), Err(Error::Invalid));
+    vault.change_master(MASTER, fresh)?;
+    assert_eq!(vault.status(), "locked");
+    drop(vault);
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(vault.unlock(MASTER).err(), Some(Error::Auth));
+    vault.unlock(fresh)?;
+    assert_eq!(vault.reveal(id, "password", fresh)?, PASSWORD);
+    assert_eq!(vault.reveal(id, "totp", fresh)?, SEED);
+    Ok(())
+}
+
+#[test]
+fn interrupted_import_and_stale_writer_leave_no_partial_data() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("conflict.sqlite");
+    let mut first = Vault::open(&path)?;
+    first.create(MASTER)?;
+    let mut second = Vault::open(&path)?;
+    second.unlock(MASTER)?;
+    let count = std::cell::Cell::new(0);
+    let cancelled = first.import_checked(ALL, None, || {
+        count.set(count.get() + 1);
+        if count.get() >= 3 {
+            Err(Error::Locked)
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(cancelled.err(), Some(Error::Locked));
+    assert!(first.list()?.entries.is_empty());
+    first.save(account(), None, None)?;
+    assert_eq!(second.import(ALL, None).err(), Some(Error::Conflict));
+    assert_eq!(second.unlock(MASTER)?.entries.len(), 1);
+    Ok(())
+}

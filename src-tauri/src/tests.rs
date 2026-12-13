@@ -1,0 +1,81 @@
+//! Exercise the native command and file boundaries without a graphical session.
+use super::*;
+use serde_json::json;
+
+#[test]
+fn request_and_response_contract() {
+    let request = json!({
+        "op":"save","draft":{
+            "name":"demo","aliases":[],"urls":[],"username":"example",
+            "email":"","phone":"","note":"","password":"fixturePassword",
+            "keys":[],"totp":"","backupCodes":[],"sensitiveNote":""
+        }
+    });
+    let Request::Save { draft, id, master } = serde_json::from_value::<Request>(request).unwrap()
+    else {
+        panic!()
+    };
+    assert!(id.is_none() && master.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("local.db")).unwrap();
+    v.create("fixture master").unwrap();
+    let state = v.save(*draft, None, None).unwrap();
+    let reply = serde_json::to_value(Reply::State(state)).unwrap();
+    assert!(reply["entries"][0]["hasPassword"].as_bool().unwrap());
+    assert!(reply["entries"][0].get("password").is_none());
+    assert_eq!(serde_json::to_value(Error::Auth).unwrap(), "AUTH");
+    assert!(serde_json::from_value::<Request>(json!({"op":"totp","id":"test","time":1})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"op":"importFile","path":"denied"})).is_err());
+    assert!(serde_json::from_value::<Request>(
+        json!({"op":"exportFile","format":"json","master":"demo"})
+    )
+    .is_ok());
+    assert!(serde_json::from_value::<Request>(
+        json!({"op":"changeMaster","master":"demo","password":"demo2"})
+    )
+    .is_ok());
+    assert!(serde_json::from_value::<Request>(json!({"op":"copyTotp","id":"test"})).is_ok());
+}
+
+#[test]
+fn system_file_limits_and_no_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("file.pvault");
+    write_new(&dest, b"demo only", || Ok(())).unwrap();
+    assert_eq!(write_new(&dest, b"changed", || Ok(())), Err(Error::Io));
+    assert_eq!(&*read_input(&dest).unwrap(), b"demo only");
+    assert!(read_input(dir.path()).is_err());
+    let interrupted = dir.path().join("interrupted.json");
+    let n = std::cell::Cell::new(0);
+    assert!(write_new(&interrupted, &vec![1; 70000], || {
+        n.set(n.get() + 1);
+        if n.get() >= 3 {
+            Err(Error::Locked)
+        } else {
+            Ok(())
+        }
+    })
+    .is_err());
+    assert_eq!(std::fs::metadata(interrupted).unwrap().len(), 0);
+}
+
+#[test]
+fn queued_work_does_not_survive_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = Bridge {
+        session: Mutex::new(Session {
+            vault: Vault::open(&dir.path().join("test.sqlite")),
+            generation: 0,
+        }),
+        epoch: AtomicU64::new(0),
+        clipboard: Mutex::new(None),
+        closing: AtomicBool::new(false),
+    };
+    bridge.run(0, true, |v| v.create("fixture-only")).unwrap();
+    assert_eq!(bridge.require_open(0), Err(Error::Locked));
+    assert!(bridge.require_open(1).is_ok());
+    let prior = bridge.current();
+    bridge.revoke();
+    assert_eq!(bridge.require_open(prior), Err(Error::Locked));
+    assert_eq!(bridge.require_open(bridge.current()), Err(Error::Locked));
+}

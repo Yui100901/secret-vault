@@ -1,0 +1,3 @@
+url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged
+https://other.example.test,lin,TEST_ONLY_G,,https://other.example.test,{00000000-0000-4000-8000-000000000010},1700000000000,1700000000001,1700000000000
+https://code.example.test,lin,TEST_ONLY_H,,https://code.example.test,{00000000-0000-4000-8000-000000000011},1700000000000,1700000000001,1700000000000

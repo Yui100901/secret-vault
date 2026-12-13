@@ -1,5 +1,5 @@
 * text=auto eol=lf
-**/fixtures/**/*.csv -text
+**/fixtures/**/*.csv -text whitespace=cr-at-eol
 **/fixtures/**/*.json -text
 *.pvault binary
 *.png binary
