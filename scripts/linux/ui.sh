@@ -15,10 +15,10 @@ if [[ $GDK_BACKEND == x11 ]]; then
     openbox >/dev/null 2>&1 &
     python3 -u scripts/linux/ui.py'
 fi
-# Expose the standard filename field on the isolated GTK desktop.
+# Use the GTK chooser directly on a compositor with no physical keyboard.
+cc -Wall -Wextra -Werror -shared -fPIC scripts/linux/chooser.c -o "$HOME/chooser.so" $(pkg-config --cflags --libs gtk+-3.0)
 export GSETTINGS_BACKEND=keyfile
 gsettings set org.gtk.Settings.FileChooser startup-mode cwd
-gsettings set org.gtk.Settings.FileChooser location-mode filename-entry
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
 printf '%s\n' 'xwayland disable' 'output * resolution 1366x900' 'for_window [app_id="zenity"] floating enable' > "$HOME/sway.conf"
 exec dbus-run-session -- bash -ec '
@@ -35,7 +35,7 @@ exec dbus-run-session -- bash -ec '
         keyboard=$!
         trap "kill $keyboard $compositor 2>/dev/null || true" EXIT
         sleep 1
-        /usr/bin/python3 -u scripts/linux/ui.py
+        python3 -u scripts/linux/ui.py
         exit
       fi
     done
