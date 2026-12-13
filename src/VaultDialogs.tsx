@@ -77,7 +77,7 @@ export function EditAccount({ account, cancel, commit }: BaseProps & { account?:
     (account.keyLabels.length && draft.keys.length)
   )
   return <Modal title={edit ? '编辑账号' : '新增账号'} large onClose={cancel} busy={busy}>
-    <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" spellCheck={false}
+    <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
       onSubmit={e => {
         e.preventDefault()
         const form = e.currentTarget

@@ -131,6 +131,16 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
       window.removeEventListener('focus', focus)
     }
   }, [])
+  useEffect(() => {
+    if (!visible) return
+    function back(event: Event) {
+      // First Back conceals the current field. The next one leaves the detail view.
+      event.preventDefault()
+      setVisible(null)
+    }
+    window.addEventListener('vault-back', back, true)
+    return () => window.removeEventListener('vault-back', back, true)
+  }, [visible])
   // Keep the value out of React state, props and their previous render snapshots.
   // Only a transient IPC response and this one text node need the revealed value.
   useLayoutEffect(() => {

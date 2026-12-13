@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb"],
+    "publisher": "Yui100901",
+    "homepage": "https://github.com/Yui100901/secret-vault",
+    "category": "Utility",
+    "shortDescription": "Offline personal password and TOTP manager",
+    "longDescription": "Store accounts and recovery codes locally. Transfer vaults using encrypted backups.",
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["libxdo3", "libwayland-client0"]
+      }
+    }
+  }
+}

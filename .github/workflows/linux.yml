@@ -1,0 +1,91 @@
+name: Linux installer
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/linux.yml'
+      - 'scripts/linux/**'
+      - 'src-tauri/**'
+      - 'crates/vault-core/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb:
+    name: Ubuntu 24.04 amd64 package, installation and upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Tauri and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev patchelf desktop-file-utils libgtk-3-bin \
+            dbus-x11 xvfb xauth xdotool weston
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@v5
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+          key: deb-noble-amd64-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: deb-noble-amd64-
+      - name: Build baseline and current Debian packages
+        id: build
+        run: pnpm run build:linux --with-baseline
+      - name: Check native IPC and file handling
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
+      - uses: actions/cache/save@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Check runtime dependencies in clean Ubuntu
+        run: |
+          docker run --rm -v "$PWD/artifacts/linux:/packages:ro" ubuntu:24.04 bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install --no-install-recommends -y /packages/*/*.deb
+            dpkg --verify secret-vault
+            ldd /usr/bin/secret-vault > /tmp/libs
+            if grep "not found" /tmp/libs; then exit 1; fi
+            apt-get purge -y secret-vault
+            test ! -e /usr/bin/secret-vault'
+      - name: Verify desktop launch, isolated vault, upgrade and uninstall
+        env:
+          SV_TEST_RUNNER: ${{ runner.environment }}
+        run: bash scripts/linux/smoke.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Secret-Vault-${{ steps.build.outputs.version }}-linux-amd64
+          path: |
+            artifacts/linux/${{ steps.build.outputs.version }}/*.deb
+            artifacts/linux/${{ steps.build.outputs.version }}/*.deb.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Report tested package
+        env:
+          CHECKSUM: ${{ steps.build.outputs.checksum }}
+        run: |
+          echo '## Ubuntu 24.04 amd64 · unsigned Debian package' >> "$GITHUB_STEP_SUMMARY"
+          printf "    %s\n" "$CHECKSUM" >> "$GITHUB_STEP_SUMMARY"

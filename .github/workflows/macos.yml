@@ -1,0 +1,89 @@
+name: macOS installer
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'scripts/macos/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Build and verify Apple Silicon DMG
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Restore Rust dependencies
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+            target/debug
+          key: macos-arm64-${{ hashFiles('Cargo.lock', 'src-tauri/Cargo.lock') }}
+          restore-keys: |
+            macos-arm64-
+      - name: Build baseline and current ad hoc application
+        id: package
+        run: pnpm run build:macos --with-baseline
+      - name: Check macOS native boundaries
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol --release
+      - name: Save compiled dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+            target/debug
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Mount DMG and test the installed application
+        env:
+          SV_TEST_RUNNER: ${{ runner.environment }}
+        run: bash scripts/macos/smoke.sh
+      - name: Upload verified test packages
+        id: artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            artifacts/macos/${{ steps.package.outputs.version }}/*.dmg
+            artifacts/macos/${{ steps.package.outputs.version }}/*.app.zip
+            artifacts/macos/${{ steps.package.outputs.version }}/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Record package and platform
+        env:
+          URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          {
+            echo '## Secret Vault · Apple Silicon'
+            echo "[Download DMG, app archive and hashes]($URL)"
+            echo "Tested on macOS $(sw_vers -productVersion), $(uname -m)"
+            echo "Ad hoc signature only. No Developer ID or notarization. No quarantine prompt tested."
+            echo '~~~'
+            cat artifacts/macos/*/*.sha256
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

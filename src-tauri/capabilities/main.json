@@ -2,5 +2,5 @@
   "identifier": "main",
   "description": "Only the local main window can call the vault command.",
   "windows": ["main"],
-  "permissions": ["allow-vault"]
+  "permissions": ["allow-vault", "core:event:allow-listen", "core:event:allow-unlisten"]
 }

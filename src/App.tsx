@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpFromLine, ArrowUpDown, CheckCircle2,
   KeyRound, LockKeyhole, Plus, Search, ShieldCheck, Star, X,
@@ -87,6 +88,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
   const [message, setMessage] = useState('')
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 780px)').matches)
   const [obscured, setObscured] = useState(false)
+  const search = useRef<HTMLInputElement>(null)
   const picking = useRef(false)
   const flash = useRef<number | undefined>(undefined)
   const { busy, error, run } = useAction()
@@ -154,6 +156,48 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     }
   }, [lock])
 
+  useEffect(() => {
+    function back(event: Event) {
+      if (event.defaultPrevented || picking.current) return
+      const dialog = document.querySelector('dialog[open]')
+      if (dialog) {
+        // Use the same cancellation rules as Escape, including busy dialogs.
+        dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+      } else if (compact && details) {
+        setDetails(false)
+      } else if (query) {
+        setQuery('')
+      } else {
+        lock()
+      }
+    }
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+          (!event.metaKey && !event.ctrlKey)) return
+      const key = event.key.toLowerCase()
+      if (!['l', 'f', 'n'].includes(key)) return
+      event.preventDefault()
+      if (event.repeat) return
+      if (key === 'l') { lock(); return }
+      if (picking.current || busy || document.querySelector('dialog[open]')) return
+      if (key === 'f') {
+        setDetails(false)
+        window.requestAnimationFrame(() => {
+          search.current?.focus()
+          search.current?.select()
+        })
+      } else {
+        setPanel('new')
+      }
+    }
+    window.addEventListener('vault-back', back)
+    window.addEventListener('keydown', shortcut)
+    return () => {
+      window.removeEventListener('vault-back', back)
+      window.removeEventListener('keydown', shortcut)
+    }
+  }, [busy, compact, details, lock, query])
+
   function commit(next: State, text: string, id?: string) {
     setState(next)
     setPanel(undefined)
@@ -213,7 +257,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     </header>
     {error && <Notice message={error} />}
     <main className="workspace">
-      {(!compact || !details) && <section className="sidebar" aria-label="账号列表">
+      <section className="sidebar" hidden={compact && details} aria-label="账号列表">
         <div className="list-head">
           <div className="row between">
             <h2>我的账号</h2>
@@ -221,7 +265,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
           </div>
           <div className="search">
             <Search size={17} />
-            <input aria-label="搜索账号" placeholder="搜索名称、网址或联系方式" spellCheck={false}
+            <input ref={search} aria-label="搜索账号" placeholder="搜索名称、网址或联系方式" spellCheck={false}
               autoComplete="off" autoCapitalize="none" value={query} onChange={e => setQuery(e.target.value)} />
             {query && <button className="icon" aria-label="清空搜索" onClick={() => setQuery('')}><X size={16} /></button>}
           </div>
@@ -269,7 +313,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
           </div>}
         </div>
         <footer className="side-note"><ShieldCheck size={15} />本机加密 · 闲置 5 分钟后锁定</footer>
-      </section>}
+      </section>
       {showDetails && <section className="detail-pane" aria-label="账号详情">
         {account ? !panel && <AccountDetails account={account} key={account.id + ':' + account.updatedAt}
           favorite={favoriteIds.has(account.id)} onFavorite={() => toggle(account)} onBack={() => setDetails(false)}
@@ -300,33 +344,55 @@ export default function App() {
   const [status, setStatus] = useState<'loading' | 'empty' | 'locked' | 'error'>('loading')
   const [initial, setInitial] = useState<State>()
   const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
   const locking = useRef(false)
+  const generation = useRef(0)
 
   const failed = useCallback((e: unknown) => {
     setError(errorText(e)); setStatus('error')
   }, [])
   const check = useCallback(async () => {
+    const token = generation.current
     setStatus('loading')
     try {
       const result = await api.status()
       if (result === 'open') await api.lock()
-      setStatus(result === 'empty' ? 'empty' : 'locked')
-    } catch (e) { failed(e) }
+      if (token === generation.current) setStatus(result === 'empty' ? 'empty' : 'locked')
+    } catch (e) { if (token === generation.current) failed(e) }
   }, [failed])
-  useEffect(() => { void check() }, [check])
 
   const lock = useCallback(() => {
     if (locking.current) return
     locking.current = true
+    generation.current++
     clearSensitiveInputs()
     setInitial(undefined)
     setStatus('loading')
-    void api.lock().then(() => setStatus('locked')).catch(failed).finally(() => { locking.current = false })
-  }, [failed])
+    void api.lock().then(check).catch(failed).finally(() => { locking.current = false })
+  }, [check, failed])
+
+  useEffect(() => {
+    let active = true
+    const subscriptions = [
+      listen('vault-locked', lock),
+      listen('vault-back', () => window.dispatchEvent(new Event('vault-back', { cancelable: true }))),
+    ]
+    void Promise.all(subscriptions).then(() => {
+      if (active) void check()
+    }).catch(() => {
+      if (active) failed(new Error('无法监听系统锁定事件。请在 Secret Vault 应用中重试。'))
+    })
+    return () => {
+      active = false
+      for (const sub of subscriptions) void sub.then(stop => stop()).catch(() => {})
+    }
+  }, [check, failed, lock, retry])
 
   if (initial) return <Vault initial={initial} lock={lock} />
   if (status === 'empty' || status === 'locked') {
+    const token = generation.current
     return <Welcome first={status === 'empty'} open={state => {
+      if (token !== generation.current || locking.current) return
       if (document.hidden) lock()
       else setInitial(state)
     }} />
@@ -334,7 +400,7 @@ export default function App() {
   return <main className="center-screen">
     {status === 'error'
       ? <section className="welcome"><Brand /><div className="stack">
-        <Notice message={error} /><button onClick={() => void check()}>重试</button>
+        <Notice message={error} /><button onClick={() => { setStatus('loading'); setRetry(n => n + 1) }}>重试</button>
       </div></section> : <Brand />}
   </main>
 }

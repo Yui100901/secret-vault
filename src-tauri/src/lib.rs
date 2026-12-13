@@ -1,4 +1,9 @@
 //! Local IPC boundary. Native file paths and clipboard reads never enter the WebView.
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "macos")]
+mod macos;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,6 +20,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_dialog::DialogExt;
 use vault_core::{Code, Draft, Error, ImportResult, Result, State, Vault};
 use zeroize::{Zeroize, Zeroizing};
@@ -141,6 +147,30 @@ struct Bridge {
     closing: AtomicBool,
 }
 
+fn prepare_data_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|_| Error::Storage)?;
+        // WebKit may create the directory first. Never follow a substituted symlink.
+        let meta = dir.symlink_metadata().map_err(|_| Error::Storage)?;
+        if !meta.is_dir() {
+            return Err(Error::Storage);
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+                .map_err(|_| Error::Storage)?;
+        }
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir).map_err(|_| Error::Storage)?;
+    Ok(())
+}
+
 impl Bridge {
     fn new(app: &AppHandle) -> Self {
         let vault = (|| {
@@ -148,7 +178,9 @@ impl Bridge {
                 .path()
                 .app_local_data_dir()
                 .map_err(|_| Error::Storage)?;
-            fs::create_dir_all(&dir).map_err(|_| Error::Storage)?;
+            #[cfg(target_os = "android")]
+            let dir = dir.join("no_backup");
+            prepare_data_dir(&dir)?;
             Vault::open(&dir.join("vault.sqlite3"))
         })();
         Self {
@@ -168,6 +200,27 @@ impl Bridge {
 
     fn revoke(&self) -> u64 {
         self.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+    }
+
+    // Never wait for a KDF, a file picker or a clipboard callback on the UI thread.
+    #[cfg(any(target_os = "android", target_os = "macos"))]
+    fn lock_now(&self, app: &AppHandle) {
+        use tauri::Emitter;
+        let epoch = self.revoke();
+        if let Ok(mut session) = self.session.try_lock() {
+            if let Ok(vault) = &mut session.vault {
+                vault.lock();
+            }
+        }
+        let _ = app.emit_to("main", "vault-locked", ());
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some(bridge) = app.try_state::<Bridge>() {
+                if epoch == bridge.current() {
+                    bridge.clear_clipboard(&app, true);
+                }
+            }
+        });
     }
 
     fn check(&self, generation: u64) -> Result<()> {
@@ -276,6 +329,7 @@ impl Bridge {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn pick_input(app: &AppHandle) -> Result<PathBuf> {
     app.dialog()
         .file()
@@ -286,6 +340,7 @@ fn pick_input(app: &AppHandle) -> Result<PathBuf> {
         .map_err(|_| Error::Unsupported)
 }
 
+#[cfg(not(target_os = "android"))]
 fn pick_output(app: &AppHandle, format: &str) -> Result<PathBuf> {
     let extension = match format {
         "encrypted" => "pvault",
@@ -314,6 +369,7 @@ fn pick_output(app: &AppHandle, format: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+#[cfg(not(target_os = "android"))]
 fn read_input(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     if !fs::metadata(path).map_err(|_| Error::Io)?.is_file() {
         return Err(Error::Invalid);
@@ -336,6 +392,7 @@ fn read_input(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
+#[cfg(not(target_os = "android"))]
 fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Result<()> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_FILE {
         return Err(Error::Invalid);
@@ -369,9 +426,14 @@ fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> R
     let request = match request {
         Request::ImportFile { password } => {
             bridge.require_open(epoch)?;
-            let path = pick_input(app)?;
-            bridge.require_open(epoch)?;
-            let bytes = read_input(&path)?;
+            #[cfg(target_os = "android")]
+            let bytes = android::import_file(app, bridge, epoch)?;
+            #[cfg(not(target_os = "android"))]
+            let bytes = {
+                let path = pick_input(app)?;
+                bridge.require_open(epoch)?;
+                read_input(&path)?
+            };
             return bridge.run(epoch, false, |v| {
                 v.import_checked(&bytes, password.as_deref(), || bridge.check(epoch))
                     .map(Reply::Imported)
@@ -384,11 +446,15 @@ fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> R
             ids,
         } => {
             bridge.require_open(epoch)?;
+            #[cfg(not(target_os = "android"))]
             let path = pick_output(app, &format)?;
             let bytes = bridge.run(epoch, false, |v| {
                 v.export(&format, &master, password.as_deref(), ids.as_deref())
             })?;
             drop((master, password));
+            #[cfg(target_os = "android")]
+            android::export_file(app, bridge, epoch, &format, &bytes)?;
+            #[cfg(not(target_os = "android"))]
             write_new(&path, &bytes, || bridge.require_open(epoch))?;
             return Ok(Reply::Done);
         }
@@ -467,12 +533,18 @@ async fn vault(app: AppHandle, webview: tauri::Webview, request: Request) -> Res
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let result = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    let result = builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(Bridge::new(&handle));
+            #[cfg(target_os = "android")]
+            handle.plugin(android::init())?;
+            #[cfg(target_os = "macos")]
+            macos::observe(&handle);
             thread::Builder::new()
                 .name("vault-expiry".into())
                 .spawn(move || loop {
@@ -497,7 +569,7 @@ pub fn run() {
                 bridge.closing.store(true, Ordering::SeqCst);
             }
             let lock = destroyed || matches!(event, WindowEvent::CloseRequested { .. });
-            #[cfg(mobile)]
+            #[cfg(target_os = "ios")]
             let lock = lock || matches!(event, WindowEvent::Suspended);
             if lock {
                 bridge.revoke();
@@ -506,6 +578,11 @@ pub fn run() {
                         vault.lock();
                     }
                 }
+            }
+            #[cfg(target_os = "macos")]
+            if destroyed {
+                // This is a single-window vault. Reopening must create a locked session.
+                window.app_handle().exit(0);
             }
         })
         .invoke_handler(tauri::generate_handler![vault])
