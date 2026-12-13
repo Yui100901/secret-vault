@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import time
+import traceback
 import xml.etree.ElementTree as ET
 
 APP = 'com.yui100901.secretvault'
@@ -53,9 +54,14 @@ def wait_ui(title):
     raise RuntimeError('Missing installed UI step: ' + title)
 
 
-def tap(node):
+def center(node):
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', node['bounds']))
-    shell('input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
+    return (x1+x2)//2, (y1+y2)//2
+
+
+def tap(node):
+    x, y = center(node)
+    shell('input', 'tap', str(x), str(y))
 
 
 def press(title):
@@ -132,7 +138,8 @@ def verify_secrets():
         offset = digest[-1] & 15
         value = int.from_bytes(digest[offset:offset+4], 'big') & 0x7fffffff
         return f'{value % 1000000:06d}'
-    shown = {''.join(label(n).split()) for n in nodes}
+    shown = {''.join(parts) for n in nodes
+             for parts in re.findall(r'(?<!\d)(\d{3})\s?(\d{3})(?!\d)', label(n))}
     assert any(code(t) in shown for t in range(start//30, finish//30+1)), 'Incorrect TOTP'
     tap(available(nodes, '复制当前动态验证码'))
     wait_ui('查看密码')
@@ -155,15 +162,59 @@ def verify_secrets():
     press('返回列表')
 
 
+def select_json():
+    nodes = wait_ui('验证并导出')
+    password = next(n for n in nodes if n['class'] == 'android.widget.EditText'
+                    and '搜索' not in label(n))
+    # Chromium WebView can map a single-select to a Button or expose only its label.
+    selector = next((n for n in nodes if n['class'].endswith(('Spinner', 'ComboBox')) or
+                     '.pvault' in label(n) or ('文件格式' in label(n) and
+                     n.get('clickable') == 'true')), None)
+    for attempt in range(3):
+        if attempt == 0:
+            if selector is None:
+                continue
+            tap(selector)
+        elif attempt == 1:
+            # Locate the center of the format control using two visible dialog anchors.
+            # Both anchors scale with the emulator density and the viewport insets.
+            header = available(nodes, '关闭') or available(nodes, '导出全部账号')
+            if header is None:
+                continue
+            x, y = center(password)
+            top = center(header)[1]
+            shell('input', 'tap', str(x), str(round(top + (y - top) * 0.42)))
+        else:
+            # The select immediately precedes the first password in the HTML tab order.
+            tap(password)
+            shell('input', 'keycombination', 'KEYCODE_SHIFT_LEFT', 'KEYCODE_TAB')
+            shell('input', 'keyevent', 'KEYCODE_DPAD_CENTER')
+        time.sleep(0.4)
+        options = snapshot()
+        option = next((n for n in options if '明文 JSON' in label(n)), None)
+        if option:
+            tap(option)
+        elif not available(options, '验证并导出'):
+            # Some Android system dropdowns are outside the application's UI tree.
+            shell('input', 'keyevent', 'KEYCODE_DPAD_DOWN', 'KEYCODE_ENTER')
+        else:
+            continue
+        time.sleep(0.4)
+        result = snapshot()
+        if available(result, '验证并导出') and any(
+                '任何拿到文件的人都能查看' in label(n) for n in result):
+            return
+        if not available(result, '验证并导出'):
+            shell('input', 'keyevent', 'KEYCODE_BACK')
+    # Only framework class names are safe diagnostics, never node values.
+    classes = {n['class'] for n in nodes if n['class'].startswith('android.')}
+    print('FAIL Android format selector classes', sorted(classes))
+    raise RuntimeError('Format selector or plaintext warning missing')
+
+
 def json_roundtrip():
     press('导出全部账号')
-    nodes = wait_ui('验证并导出')
-    selector = next(n for n in nodes if n['class'] == 'android.widget.Spinner' or
-                    '加密备份 · .pvault' in label(n))
-    tap(selector)
-    press('明文 JSON')
-    nodes = wait_ui('验证并导出')
-    assert any('任何拿到文件的人都能查看' in label(n) for n in nodes), 'Missing plaintext warning'
+    select_json()
     fill_and_submit('验证并导出', MASTER)
     choose_document()
     wait_ui('我的账号')
@@ -197,8 +248,9 @@ def transfer():
     wait_ui('我的账号')
     shell('test', '-s', '/sdcard/Download/secret-vault.pvault')
     print('PASS Android system picker and encrypted export')
-    json_roundtrip()
-    verify_secrets()
+
+
+def csv_import():
     press('导入账号')
     press('选择文件并导入')
     choose_document('BrowserAccounts')
@@ -227,3 +279,20 @@ launch()
 enter_vault(False)
 print('PASS Android cold restart and unlock')
 transfer()
+
+# Isolate each UI check. One failed control must not skip the remaining tests.
+# Report only the stage and exception type, never UI text, credentials or paths.
+failed = []
+for check in (verify_secrets, csv_import, json_roundtrip):
+    try:
+        if check != verify_secrets:
+            shell('am', 'force-stop', APP)
+            launch()
+            enter_vault(False)
+        check()
+    except Exception as exc:
+        failed.append(check.__name__)
+        lines = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]
+        print('FAIL Android', check.__name__, type(exc).__name__, lines)
+if failed:
+    raise SystemExit(1)

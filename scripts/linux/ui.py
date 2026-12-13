@@ -67,26 +67,73 @@ def fill(name, value):
     ''', name, value), name)
 
 
+def wayland_file(path):
+    # Drive the installed GTK chooser over the accessibility bus. Never traverse
+    # the WebView or record field values. The only other window is closed here.
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi as a
+    role, state = a.Role, a.StateType
+
+    def children(node):
+        for i in range(node.get_child_count()):
+            child = node.get_child_at_index(i)
+            if child:
+                yield child
+
+    def controls(node):
+        yield node
+        if node.get_role() not in (role.TREE_TABLE, role.TABLE, role.DOCUMENT_WEB, role.LIST):
+            for child in children(node):
+                yield from controls(child)
+
+    def chooser():
+        for app in children(a.get_desktop(0)):
+            for window in children(app):
+                if window.get_role() in (role.DIALOG, role.FILE_CHOOSER) and \
+                        window.get_state_set().contains(state.SHOWING):
+                    return window
+
+    wait(chooser, 'GTK chooser accessibility')
+    dialog = chooser()
+
+    def entry():
+        return next((n for n in controls(dialog) if n.get_role() in (role.TEXT, role.ENTRY)
+                     and n.get_state_set().contains(state.SHOWING)
+                     and n.get_state_set().contains(state.EDITABLE)), None)
+
+    if entry() is None:
+        subprocess.run(['wtype', '-M', 'ctrl', '-k', 'l', '-m', 'ctrl'], timeout=5, check=True)
+    wait(entry, 'GTK filename field')
+    field = entry()
+    field.grab_focus()
+    field.set_text_contents(str(path))
+    if field.get_text(0, -1) != str(path):
+        raise RuntimeError('GTK did not accept the synthetic fixture path')
+    print('PASS native chooser accepted filename')
+    time.sleep(.8)
+    action = 'Save' if path.suffix == '.pvault' else 'Open'
+    button = next((n for n in controls(dialog) if n.get_role() == role.PUSH_BUTTON
+                   and n.get_name().replace('_', '') == action and n.get_state_set().contains(state.SHOWING)), None)
+    if not button or not button.do_action(0):
+        subprocess.run(['wtype', '-k', 'Return'], timeout=5, check=True)
+    wait(lambda: chooser() is None, 'GTK chooser dismissal')
+
+
 def native_file(path):
-    # Ctrl+L gives GTK an absolute filename, regardless of the starting directory.
     click('dialog .primary')
     time.sleep(1.5)
     if wayland:
-        # Wait for the virtual keyboard seat before sending GTK shortcuts. Paste
-        # once instead of racing its asynchronous completion model per character.
-        subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'],
-                       input=os.fsencode(path), timeout=5, check=True)
-        subprocess.run(['wtype', '-s', '600',
-                        '-M', 'ctrl', '-k', 'l', '-m', 'ctrl', '-s', '450',
-                        '-M', 'ctrl', '-k', 'a', '-m', 'ctrl', '-s', '150',
-                        '-M', 'ctrl', '-k', 'v', '-m', 'ctrl', '-s', '900',
-                        '-k', 'Return', '-s', '400'], timeout=9, check=True)
+        wayland_file(path)
     else:
         subprocess.run(['xdotool', 'key', 'ctrl+l', 'sleep', '0.3', 'key', 'ctrl+a', 'type', '--delay', '4', str(path)],
                        timeout=8, check=True)
         time.sleep(.5)
         subprocess.run(['xdotool', 'key', 'Return'], timeout=5, check=True)
-    wait(lambda: js("return !document.querySelector('dialog[open]')"), 'GTK file selection')
+    wait(lambda: js("return !document.querySelector('dialog[open] .primary:disabled')"), 'GTK file selection')
+    if js("return !!document.querySelector('dialog[open]')"):
+        rejected = js("return !!document.querySelector('dialog [role=alert]')")
+        raise RuntimeError('Transfer rejected' if rejected else 'Native chooser cancelled')
 
 
 def clipboard():

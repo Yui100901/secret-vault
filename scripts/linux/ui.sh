@@ -15,8 +15,12 @@ if [[ $GDK_BACKEND == x11 ]]; then
     openbox >/dev/null 2>&1 &
     python3 -u scripts/linux/ui.py'
 fi
+# Expose the standard filename field on the isolated GTK desktop.
+export GSETTINGS_BACKEND=keyfile
+gsettings set org.gtk.Settings.FileChooser startup-mode cwd
+gsettings set org.gtk.Settings.FileChooser location-mode filename-entry
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
-printf '%s\n' 'xwayland disable' 'output * resolution 1366x900' > "$HOME/sway.conf"
+printf '%s\n' 'xwayland disable' 'output * resolution 1366x900' 'for_window [app_id="zenity"] floating enable' > "$HOME/sway.conf"
 exec dbus-run-session -- bash -ec '
   sway --config "$HOME/sway.conf" &
   compositor=$!
@@ -26,12 +30,12 @@ exec dbus-run-session -- bash -ec '
       if [[ -S $socket ]]; then
         export WAYLAND_DISPLAY=${socket##*/}
         # A headless compositor has no physical input. Keep a keyboard attached
-        # across file dialogs so GTK sees a stable seat between wtype invocations.
+        # across file dialogs so GTK sees a stable seat.
         wtype -M shift -m shift -s 300000 &
         keyboard=$!
         trap "kill $keyboard $compositor 2>/dev/null || true" EXIT
         sleep 1
-        python3 -u scripts/linux/ui.py
+        /usr/bin/python3 -u scripts/linux/ui.py
         exit
       fi
     done
