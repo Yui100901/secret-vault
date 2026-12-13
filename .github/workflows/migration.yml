@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
         env:
-          SV_RELAY_OUT: linux.pvault
+          SV_RELAY_OUT: ${{ github.workspace }}/linux.pvault
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-linux
@@ -44,8 +44,8 @@ jobs:
           name: synthetic-linux
       - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
         env:
-          SV_RELAY_IN: linux.pvault
-          SV_RELAY_OUT: macos.pvault
+          SV_RELAY_IN: ${{ github.workspace }}/linux.pvault
+          SV_RELAY_OUT: ${{ github.workspace }}/macos.pvault
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-macos
@@ -65,4 +65,4 @@ jobs:
           name: synthetic-macos
       - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
         env:
-          SV_RELAY_IN: macos.pvault
+          SV_RELAY_IN: ${{ github.workspace }}/macos.pvault

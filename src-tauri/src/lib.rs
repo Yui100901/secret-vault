@@ -7,16 +7,21 @@ mod macos;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    fs,
     ops::Deref,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
     thread,
     time::{Duration, Instant},
+};
+#[cfg(not(target_os = "android"))]
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Write},
+    path::PathBuf,
 };
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -137,6 +142,24 @@ struct Session {
 struct PendingClear {
     deadline: Instant,
     digest: Zeroizing<[u8; 32]>,
+    #[cfg(target_os = "android")]
+    retry_on_focus: bool,
+}
+
+impl PendingClear {
+    fn new(text: &str) -> Self {
+        Self {
+            deadline: Instant::now() + CLIP_LIFETIME,
+            digest: Zeroizing::new(Sha256::digest(text.as_bytes()).into()),
+            #[cfg(target_os = "android")]
+            retry_on_focus: false,
+        }
+    }
+
+    fn owns(&self, text: &str) -> bool {
+        let current = Zeroizing::<[u8; 32]>::new(Sha256::digest(text.as_bytes()).into());
+        *current == *self.digest
+    }
 }
 
 struct Bridge {
@@ -216,6 +239,16 @@ impl Bridge {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             if let Some(bridge) = app.try_state::<Bridge>() {
+                // If the expiry thread owned the session during try_lock, finish
+                // dropping the keys here. Never revoke a newer unlock.
+                if let Ok(mut session) = bridge.session.lock() {
+                    if epoch == bridge.current() && session.generation != epoch {
+                        if let Ok(vault) = &mut session.vault {
+                            vault.lock();
+                        }
+                        session.generation = epoch;
+                    }
+                }
                 if epoch == bridge.current() {
                     bridge.clear_clipboard(&app, true);
                 }
@@ -289,10 +322,7 @@ impl Bridge {
         app.clipboard()
             .write_secret(secret.0.as_str())
             .map_err(|_| Error::Io)?;
-        *pending = Some(PendingClear {
-            deadline: Instant::now() + CLIP_LIFETIME,
-            digest: Zeroizing::new(Sha256::digest(secret.as_bytes()).into()),
-        });
+        *pending = Some(PendingClear::new(&secret));
         Ok(Reply::Done)
     }
 
@@ -318,14 +348,46 @@ impl Bridge {
         {
             return;
         }
-        if let Some(clip) = pending.take() {
-            if let Ok(text) = app.clipboard().read_text().map(Zeroizing::new) {
-                let current = Zeroizing::<[u8; 32]>::new(Sha256::digest(text.as_bytes()).into());
-                if *current == *clip.digest {
-                    let _ = app.clipboard().clear();
-                }
-            }
+        #[cfg(target_os = "android")]
+        if pending.as_ref().is_some_and(|clip| clip.retry_on_focus) {
+            return;
         }
+        if let Some(clip) = pending.take() {
+            let cleared = Self::clear_if_matches(app, &clip);
+            #[cfg(target_os = "android")]
+            if cleared.is_err() {
+                // Android can deny reads after switching apps. Keep only the digest.
+                *pending = Some(PendingClear {
+                    retry_on_focus: true,
+                    ..clip
+                });
+            }
+            let _ = cleared;
+        }
+    }
+
+    fn clear_if_matches(app: &AppHandle, clip: &PendingClear) -> Result<()> {
+        let text = Zeroizing::new(app.clipboard().read_text().map_err(|_| Error::Io)?);
+        if clip.owns(&text) {
+            app.clipboard().clear().map_err(|_| Error::Io)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    fn retry_clipboard(&self, app: &AppHandle) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let Some(bridge) = app.try_state::<Bridge>() else {
+                return;
+            };
+            let Ok(mut pending) = bridge.clipboard.lock() else {
+                return;
+            };
+            if let Some(clip) = pending.take_if(|clip| clip.retry_on_focus) {
+                let _ = Self::clear_if_matches(&app, &clip);
+            }
+        });
     }
 }
 

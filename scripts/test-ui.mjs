@@ -1,0 +1,205 @@
+// Chromium layout and input regression tests. All native calls are simulated.
+import { chromium } from 'playwright-core'
+import { readFile } from 'node:fs/promises'
+import { extname } from 'node:path'
+import assert from 'node:assert/strict'
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--disable-dev-shm-usage'],
+  ...(process.env.SV_CHROME ? { executablePath: process.env.SV_CHROME } : { channel: 'chrome' }),
+})
+try {
+  const ctx = await browser.newContext({
+    viewport: { width: 360, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.name))
+  await page.route('http://tauri.localhost/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    try {
+      const f = path === '/' ? '/index.html' : path
+      await route.fulfill({
+        body: await readFile('dist' + f),
+        contentType: { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' }[
+          extname(f)
+        ],
+      })
+    } catch {
+      await route.fulfill({ status: 404 })
+    }
+  })
+  await page.addInitScript(() => {
+    window.vaultTest = { handlers: {}, status: 'locked' }
+    const fixture = window.vaultTest
+    const entries = Array.from({ length: 23 }, (_, id) => ({
+      name: '示例账号 ' + id,
+      aliases: [],
+      urls: ['https://example.test'],
+      username: '测试',
+      email: '',
+      phone: '',
+      note: '',
+      id: String(id),
+      hasPassword: true,
+      hasTotp: true,
+      hasSensitiveNote: true,
+      keyLabels: ['应用密钥'],
+      backupCount: 1,
+      updatedAt: '2026-12-13T00:00:00Z',
+    }))
+    const state = {
+      entries,
+      layout: {
+        allIds: entries.map((e) => e.id),
+        favoriteIds: [],
+        allMode: 'manual',
+        favoritesMode: 'manual',
+      },
+    }
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (f) => f,
+      invoke: async (cmd, a) => {
+        if (cmd === 'plugin:event|listen') {
+          fixture.handlers[a.event] = a.handler
+          return 1
+        }
+        if (cmd === 'plugin:event|unlisten') {
+          delete fixture.handlers[a.event]
+          return
+        }
+        const r = a.request
+        switch (r.op) {
+          case 'status':
+            return fixture.status
+          case 'unlock':
+            fixture.status = 'open'
+            if (fixture.slow) await new Promise((res) => (fixture.resume = res))
+            return state
+          case 'lock':
+            fixture.status = 'locked'
+            return
+          case 'totp':
+            return { code: '001236', expiresAt: Math.floor(Date.now() / 1000) + 30 }
+          case 'reveal':
+            return 'fixture-only'
+          case 'touch':
+            return
+          case 'importFile':
+            await new Promise((res, rej) => (fixture.cancel = () => rej('CANCELLED')))
+            return
+          default:
+            throw Error('Unhandled ' + r.op)
+        }
+      },
+    }
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
+  })
+  await page.goto('http://tauri.localhost/')
+
+  const btn = (name) => page.getByRole('button', { name, exact: true })
+  const master = page.locator('[name=master]')
+  const back = () =>
+    page.evaluate(() => {
+      window.vaultTest.handlers['vault-back']()
+    })
+  const nativeLock = () => page.evaluate(() => window.vaultTest.handlers['vault-locked']())
+  const locked = () => page.getByRole('heading', { name: '解锁密码本' }).waitFor()
+  const unlock = async () => {
+    await master.fill('fixture-only')
+    await btn('解锁').click()
+    await page.locator('.sidebar').waitFor()
+  }
+  const assertFit = async () => {
+    const r = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
+    assert(r[0] <= r[1], r.join('>'))
+  }
+  await locked()
+  await unlock()
+  await assertFit()
+  for (const [width, height] of [
+    [320, 640],
+    [346, 640],
+    [360, 255],
+    [740, 350],
+    [780, 380],
+    [790, 420],
+    [992, 620],
+    [360, 740],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(50)
+    await assertFit()
+    const fits = await page.evaluate(() => {
+      let t = document.querySelector('.toolbar')
+      return t.scrollWidth <= t.clientWidth
+    })
+    assert(fits, 'toolbar should fit width ' + width)
+  }
+  console.log('PASS viewport checks')
+  await page.locator('.account-list').evaluate((n) => (n.scrollTop = 750))
+  await page.locator('.select-entry').nth(11).click()
+  await page.locator('.otp-line strong').waitFor()
+  await btn('查看密码').click()
+  await back()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await btn('查看密码').click()
+  await master.fill('fixture-only')
+  await btn('验证并查看').click()
+  await page.locator('.revealed').waitFor()
+  await back()
+  await page.locator('.revealed').waitFor({ state: 'detached' })
+  await page.locator('.detail-pane').waitFor()
+  await back()
+  await page.locator('.sidebar').waitFor()
+  assert((await page.locator('.account-list').evaluate((n) => n.scrollTop)) > 300)
+  await back()
+  await locked()
+  console.log('PASS layered Android Back, retained list position, lock')
+  await unlock()
+  await page.keyboard.press('Meta+n')
+  await page.locator('[name=name]').waitFor()
+  await page.setViewportSize({ width: 360, height: 244 })
+  await page.locator('[name=sensitiveNote]').fill('sample-note')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  assert.equal(await page.locator('[name=sensitiveNote]').inputValue(), '')
+  await btn('保存账号').scrollIntoViewIfNeeded()
+  await assertFit()
+  await back()
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.locator('.select-entry').first().click()
+  await page.keyboard.press('Meta+f')
+  await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === '搜索账号')
+  await page.keyboard.press('Meta+l')
+  await locked()
+  console.log('PASS responsive controls, blur and macOS shortcuts')
+  await unlock()
+  await btn('导入账号').click()
+  await btn('选择文件并导入').click()
+  await page.waitForFunction(() => typeof window.vaultTest.cancel === 'function')
+  await back()
+  await page.locator('dialog').waitFor()
+  await page.evaluate(() => window.vaultTest.cancel())
+  await btn('选择文件并导入').waitFor()
+  await back()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await nativeLock()
+  await locked()
+  await page.evaluate(() => (window.vaultTest.slow = true))
+  await master.fill('fixture-only')
+  await btn('解锁').click()
+  await page.waitForFunction(() => !!window.vaultTest.resume)
+  await nativeLock()
+  await locked()
+  await page.evaluate(() => window.vaultTest.resume())
+  await page.waitForTimeout(150)
+  await locked()
+  console.log('PASS cancel, native lock and stale unlock denial')
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+}

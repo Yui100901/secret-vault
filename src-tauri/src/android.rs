@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::c_void,
     fs::File,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::fd::FromRawFd,
     sync::OnceLock,
+    time::{Duration, Instant},
 };
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
@@ -40,6 +41,18 @@ pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeLock(
     if let Some(app) = APP.get() {
         if let Some(bridge) = app.try_state::<Bridge>() {
             bridge.lock_now(app);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeFocused(
+    _: *mut c_void,
+    _: *mut c_void,
+) {
+    if let Some(app) = APP.get() {
+        if let Some(bridge) = app.try_state::<Bridge>() {
+            bridge.retry_clipboard(app);
         }
     }
 }
@@ -110,9 +123,21 @@ pub(super) fn import_file(
     // Content providers may return a pipe without a meaningful file length.
     let mut bytes = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
+    let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         bridge.require_open(epoch)?;
-        let n = file.read(&mut chunk[..]).map_err(|_| Error::Io)?;
+        if Instant::now() >= deadline {
+            return Err(Error::Io);
+        }
+        let n = match file.read(&mut chunk[..]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Error::Io),
+        };
         if n == 0 {
             break;
         }

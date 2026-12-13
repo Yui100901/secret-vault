@@ -89,3 +89,33 @@ jobs:
         run: |
           echo '## Ubuntu 24.04 amd64 · unsigned Debian package' >> "$GITHUB_STEP_SUMMARY"
           printf "    %s\n" "$CHECKSUM" >> "$GITHUB_STEP_SUMMARY"
+
+  ui:
+    name: Installed UI · ${{ matrix.backend }}
+    needs: deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [x11, wayland]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Secret-Vault-*-linux-amd64
+          path: installer
+          merge-multiple: true
+      - name: Verify and install package
+        run: |
+          (cd installer && sha256sum --check ./*.sha256)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./installer/*.deb webkit2gtk-driver dbus-x11 \
+            xvfb xauth xdotool xclip openbox sway wtype wl-clipboard fonts-noto-cjk
+      - name: Exercise WebKitGTK, native chooser, focus and clipboard
+        env:
+          SV_TEST_RUNNER: ${{ runner.environment }}
+          GDK_BACKEND: ${{ matrix.backend }}
+        run: bash scripts/linux/ui.sh

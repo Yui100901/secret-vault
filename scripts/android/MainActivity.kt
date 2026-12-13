@@ -18,6 +18,7 @@ class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
     private external fun nativeLock()
     private external fun nativeBack(): Boolean
+    private external fun nativeFocused()
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -63,6 +64,11 @@ class MainActivity : TauriActivity() {
         // Only our own, time-limited Android picker may temporarily cover the vault.
         if (!documents.choosing || screenLocked()) lockVault()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) nativeFocused()
     }
 
     override fun onResume() {

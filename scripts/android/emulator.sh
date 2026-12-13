@@ -2,6 +2,7 @@
 # The emulator uses a fresh AVD. Never install on a connected personal device.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" = true && "${SV_TEST_RUNNER:-}" = github-hosted ]] || exit 2
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 mkdir -p "$ANDROID_AVD_HOME"
@@ -20,8 +21,21 @@ timeout 150 adb wait-for-device || { tail -25 "$RUNNER_TEMP/emulator.log"; exit 
 timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done'
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell wm size 1080x2520
+adb shell wm density 340
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell cmd connectivity airplane-mode enable
 [[ "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1 ]]
 adb install "$1"
-python3 scripts/android/smoke.py
+# Only synthetic fixtures cross platform boundaries. Never read a host vault.
+relay=$(mktemp -d "$RUNNER_TEMP/relay-XXXXXXXX")
+SV_RELAY_OUT="$relay/DesktopVault.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+adb push "$relay/DesktopVault.pvault" /sdcard/Download/
+adb push crates/vault-core/tests/fixtures/csv/01-chromium.csv /sdcard/Download/BrowserAccounts.csv
+for file in DesktopVault.pvault BrowserAccounts.csv; do
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/$file"
+done
+python3 -u scripts/android/smoke.py
+adb pull /sdcard/Download/secret-vault.pvault "$relay/AndroidVault.pvault"
+SV_RELAY_IN="$relay/AndroidVault.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+echo "PASS Linux to Android to Linux field and sort verification"

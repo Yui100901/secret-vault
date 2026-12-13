@@ -79,3 +79,34 @@ fn queued_work_does_not_survive_lock() {
     assert_eq!(bridge.require_open(prior), Err(Error::Locked));
     assert_eq!(bridge.require_open(bridge.current()), Err(Error::Locked));
 }
+
+#[cfg(unix)]
+#[test]
+fn private_app_directory_and_exports() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("vault");
+    fs::create_dir(&data).unwrap();
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
+    prepare_data_dir(&data).unwrap();
+    assert_eq!(data.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    let link = temp.path().join("alias");
+    symlink(&data, &link).unwrap();
+    assert_eq!(prepare_data_dir(&link), Err(Error::Storage));
+    for ext in ["json", "csv", "pvault"] {
+        let path = temp.path().join(format!("test.{ext}"));
+        write_new(&path, b"fixture-only", || Ok(())).unwrap();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn clipboard_expiry_only_applies_to_the_original_value() {
+    let before = Instant::now();
+    let clear = PendingClear::new("001234");
+    assert!(clear.deadline >= before + CLIP_LIFETIME);
+    assert!(clear.owns("001234"));
+    assert!(!clear.owns("1234"));
+    assert!(!clear.owns("new clipboard contents"));
+}

@@ -1,0 +1,31 @@
+# Android 安装与构建
+
+首轮提供 ARM64 测试 APK。最低系统为 Android 7.0（API 24），设备还需要能运行现代网页的 Android System WebView。CI 的 x86_64 版只供模拟器验证。应用标识为 `com.yui100901.secretvault`。
+
+## 安装与升级
+
+1. 登录 GitHub，从 [Android test APK 工作流](https://github.com/Yui100901/secret-vault/actions/workflows/android.yml) 对应提交的成功构建中下载 ARM64 产物。解压得到 `Secret-Vault-<版本>-android-arm64-v8a-test.apk` 和同名 `.sha256` 文件。
+2. 在解压目录运行 `sha256sum -c *.apk.sha256`。Windows 可用 `Get-FileHash .\*.apk -Algorithm SHA256`，核对文件摘要和 GitHub 构建摘要。来源或摘要不符时停止安装。
+3. 将 APK 传到手机，用系统安装器打开，确认安装来源和应用名称。使用虚构账号试用，首次启动时创建主密码。
+
+**每次测试构建都使用临时签名，不同构建不能直接覆盖安装。** 私钥仅用于签名本次构建，随后删除。当前测试包没有正式分发签名。卸载或清除应用数据会删除私有密码本，请务必先导出 `.pvault`，在另一台设备上验证恢复，再卸载旧包。
+
+本地文件位于应用私有目录的 `no_backup/vault.sqlite3`。Release APK 不申请网络或全盘访问权限。系统自动备份和设备间复制均已禁用。请按[文件迁移与真机复核说明](android-native.md)操作。
+
+## 从源码构建
+
+准备 Node.js 24、pnpm 11.25.0、Rust 稳定版、JDK 21 和 [Android SDK 命令行工具](https://developer.android.com/tools)。设置 `ANDROID_HOME` 与 `JAVA_HOME`，将 SDK 命令行工具和 JDK 的 `bin` 目录加入 PATH。以下命令在仓库根目录的 Bash 中运行。
+
+```sh
+sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358" "platform-tools"
+export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+rustup target add aarch64-linux-android
+pnpm install --frozen-lockfile
+pnpm run build:android
+```
+
+构建脚本使用锁定的 Tauri CLI 初始化 Android 工程，生成启动图标，将受版本管理的 Kotlin 代码和备份策略写入工程，再打包 Release APK。执行签名、签名验证、16 KiB 对齐检查及清单核对后，APK 与校验文件保存在 `artifacts/android/<版本>/arm64-v8a/`。生成的 Android 工程位于 `src-tauri/gen/android/`，请在 `scripts/android/` 中维护改动。无需提交 Android Studio 工程、私钥或口令。
+
+- 只准备工程可运行 `pnpm run prepare:android`。开发版应用 ID 带 `.debug` 后缀，调试清单允许访问本地开发服务器。
+- 本地构建模拟器包可先执行 `rustup target add x86_64-linux-android`，再执行 `pnpm run build:android --emulator`。
+- 工作流分别构建两个 ABI。模拟器任务在 Android 15 的全新设备上开启飞行模式，安装 x86_64 APK，通过系统界面测试建库、切后台锁定、强停重启和解锁。再通过系统文档选择器完成 Linux → Android → Linux 加密迁移，比较账号字段、收藏和排序，并导入浏览器 CSV 验证收藏、错误口令、重新验证与密码前导零。模拟器结果不能代替 ARM64 真机、厂商文件提供程序和锁屏行为验证。

@@ -375,7 +375,7 @@ export default function App() {
     let active = true
     const subscriptions = [
       listen('vault-locked', lock),
-      listen('vault-back', () => window.dispatchEvent(new Event('vault-back', { cancelable: true }))),
+      listen('vault-back', () => document.dispatchEvent(new Event('vault-back', { bubbles: true, cancelable: true }))),
     ]
     void Promise.all(subscriptions).then(() => {
       if (active) void check()

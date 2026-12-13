@@ -4,12 +4,16 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.Command
@@ -37,6 +41,7 @@ private fun Invoke.result(state: String) = resolveObject(mapOf("state" to state)
 internal class DocumentPicker(private val host: MainActivity) {
     private class Request(val invoke: Invoke, val extension: String) {
         val expiresAt = SystemClock.elapsedRealtime() + TIMEOUT_MS
+        val cancellation = CancellationSignal()
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -97,7 +102,12 @@ internal class DocumentPicker(private val host: MainActivity) {
     }
 
     fun cancel() {
-        pending?.let { finish(it, "locked") }
+        val request = pending ?: return
+        finish(request, "locked")
+        // A cancellation may synchronously enter the provider over Binder.
+        if (!choosing) thread(name = "vault-cancel", isDaemon = true) {
+            runCatching { request.cancellation.cancel() }
+        }
     }
 
     private fun expired(request: Request): Boolean =
@@ -113,7 +123,7 @@ internal class DocumentPicker(private val host: MainActivity) {
         // Providers may block. No database lock or Android main thread is held.
         thread(name = "vault-document", isDaemon = true) {
             val descriptor = try {
-                openDescriptor(uri, request.extension)
+                openDescriptor(uri, request)
             } catch (_: Exception) {
                 null
             }
@@ -133,15 +143,34 @@ internal class DocumentPicker(private val host: MainActivity) {
         }
     }
 
-    private fun openDescriptor(uri: Uri, extension: String): ParcelFileDescriptor? {
+    private fun openDescriptor(uri: Uri, request: Request): ParcelFileDescriptor? {
         if (!DocumentsContract.isDocumentUri(host, uri)) return null
         val resolver = host.contentResolver
-        if (extension.isEmpty()) return resolver.openFileDescriptor(uri, "r")
-        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        val signal = request.cancellation
+        val extension = request.extension
+        if (extension.isEmpty()) {
+            val pfd = resolver.openFileDescriptor(uri, "r", signal) ?: return null
+            try {
+                // A provider pipe must not trap the command worker after the vault locks.
+                if (pfd.statSize < 0) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        pfd.close()
+                        return null
+                    }
+                    val flags = Os.fcntlInt(pfd.fileDescriptor, OsConstants.F_GETFL, 0)
+                    Os.fcntlInt(pfd.fileDescriptor, OsConstants.F_SETFL, flags or OsConstants.O_NONBLOCK)
+                }
+                return pfd
+            } catch (e: Exception) {
+                pfd.close()
+                throw e
+            }
+        }
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, signal)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
         if (name?.endsWith(".$extension", ignoreCase = true) != true) return null
         // "rw" does not request truncation. Rust rejects non-empty and non-regular files.
-        return resolver.openFileDescriptor(uri, "rw")
+        return resolver.openFileDescriptor(uri, "rw", signal)
     }
 
     private companion object {
