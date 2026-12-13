@@ -1,20 +1,21 @@
-# Automate the native Open/Save dialog of this test's installed process only.
+# Automate only the installed test process's Windows Open / Save dialog.
 param(
     [Parameter(Mandatory)][int]$ProcessId,
     [Parameter(Mandatory)][string]$FilePath
 )
 $ErrorActionPreference = 'Stop'
-if ($env:SV_TEST_RUNNER -ne 'github-hosted' -or
-    (Get-Process -Id $ProcessId).Path -ne (Join-Path $env:LOCALAPPDATA 'Secret Vault/secret-vault.exe')) {
+$expected = Join-Path $env:LOCALAPPDATA 'Secret Vault' 'secret-vault.exe'
+if ($env:SV_TEST_RUNNER -ne 'github-hosted' -or (Get-Process -Id $ProcessId).Path -ne $expected) {
+    Write-Output 'PICKER unexpected test process'
     throw 'Expected the installed test application on a disposable runner.'
 }
 if (![IO.Path]::IsPathFullyQualified($FilePath)) { throw 'An absolute fixture path is required.' }
 
-# Use the standard filename combo and OK button, independent of display language.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 public static class VaultPicker {
     delegate bool Visit(IntPtr hwnd, IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr arg);
@@ -22,8 +23,9 @@ public static class VaultPicker {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder value, int count);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr arg, string text, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr arg, IntPtr data);
     static string Class(IntPtr hwnd) {
@@ -31,6 +33,7 @@ public static class VaultPicker {
         GetClassName(hwnd, name, name.Capacity);
         return name.ToString();
     }
+    public static string State = "waiting for dialog";
     public static bool Choose(uint pid, string path) {
         IntPtr dialog = IntPtr.Zero;
         EnumWindows((w, _) => {
@@ -40,25 +43,51 @@ public static class VaultPicker {
             return dialog == IntPtr.Zero;
         }, IntPtr.Zero);
         if (dialog == IntPtr.Zero) return false;
-        var ok = GetDlgItem(dialog, 1);
-        if (ok == IntPtr.Zero) return false;
-        IntPtr input = IntPtr.Zero;
+
+        // Modern shell dialogs nest the filename and OK controls under DirectUI.
+        // Match control IDs and parent classes, never localized titles or the search bar.
+        IntPtr input = IntPtr.Zero, ok = IntPtr.Zero;
+        var ids = new StringBuilder();
         EnumChildWindows(dialog, (w, _) => {
-            if (IsWindowVisible(w) && Class(w) == "Edit" && GetDlgCtrlID(w) == 1001)
-                input = w;
-            return input == IntPtr.Zero;
+            if (!IsWindowVisible(w)) return true;
+            var id = GetDlgCtrlID(w);
+            var cls = Class(w);
+            if (cls == "Button") {
+                ids.Append(" button ").Append(id);
+                if (id == 1) ok = w;
+            }
+            if (cls == "Edit") {
+                var parent = GetParent(w);
+                var group = GetDlgCtrlID(parent);
+                ids.Append(" edit ").Append(id).Append(" parent ").Append(group);
+                if (group == 1148 || id == 1152 || (Class(parent) == "ComboBox" && id == 1001)) input = w;
+            }
+            return true;
         }, IntPtr.Zero);
-        if (input == IntPtr.Zero) return false;
+        State = "controls" + ids;
+        if (input == IntPtr.Zero || !IsWindowEnabled(input)) return false;
+        State = "set filename";
         IntPtr result;
-        if (SendMessageTimeout(input, 0x000C, IntPtr.Zero, path, 2, 3000, out result) == IntPtr.Zero || result == IntPtr.Zero)
-            return false;
-        return PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+        if (SendMessageTimeout(input, 0x000C, IntPtr.Zero, path, 2, 2000, out result) == IntPtr.Zero) return false;
+        Thread.Sleep(200);
+        State = "confirm filename";
+        if (ok != IntPtr.Zero && IsWindowEnabled(ok)) {
+            PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero); // BM_CLICK
+        } else {
+            PostMessage(dialog, 0x0111, (IntPtr)1, ok); // WM_COMMAND / IDOK
+        }
+        for (var i = 0; i < 30; i++) {
+            if (!IsWindowVisible(dialog)) return true;
+            Thread.Sleep(100);
+        }
+        return false;
     }
 }
 '@
-$deadline = [DateTime]::UtcNow.AddSeconds(25)
+$deadline = [DateTime]::UtcNow.AddSeconds(20)
 while ([DateTime]::UtcNow -lt $deadline) {
     if ([VaultPicker]::Choose($ProcessId, $FilePath)) { return }
     Start-Sleep -Milliseconds 250
 }
-throw 'Timed out waiting for a native Secret Vault file picker.'
+Write-Output "PICKER $([VaultPicker]::State)"
+throw 'Timed out waiting for the test file picker.'

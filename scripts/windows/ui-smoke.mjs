@@ -227,9 +227,15 @@ async function exercise(page, child) {
     await click(trigger)
     const operation = stage
     stage = operation + ' / choose file'
-    await run('pwsh.exe', ['-NoProfile', '-File', 'scripts/windows/select-file.ps1',
-      '-ProcessId', String(child.pid), '-FilePath', file,
-    ], { cwd: repo, windowsHide: true, timeout: 60000 })
+    try {
+      await run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', 'scripts/windows/select-file.ps1',
+        '-ProcessId', String(child.pid), '-FilePath', file,
+      ], { cwd: repo, windowsHide: true, timeout: 45000 })
+    } catch (error) {
+      const state = error.stdout?.match(/^PICKER ([a-z 0-9-]+)$/m)?.[1] ?? 'helper failed'
+      stage = operation + ' / ' + state
+      throw error
+    }
     stage = operation + ' / complete operation'
     await modal.waitFor({ state: 'detached', timeout: 45000 })
     await page.bringToFront()
