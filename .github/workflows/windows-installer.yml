@@ -41,9 +41,9 @@ jobs:
             ~/.cargo/registry
             src-tauri/target/release
             src-tauri/target/x86_64-pc-windows-msvc/release
-          key: nsis-x64-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
+          key: nsis-x64-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: |
-            nsis-x64-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}-
+            nsis-x64-${{ runner.os }}-
       - name: Build test baseline and versioned release installer
         id: package
         run: pnpm run build:windows --with-baseline
@@ -56,11 +56,12 @@ jobs:
             src-tauri/target/release
             src-tauri/target/x86_64-pc-windows-msvc/release
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: Test current-user installation, upgrade and uninstall
+      - name: Test installation, upgrade and uninstall as a standard user
+        timeout-minutes: 8
         shell: pwsh
         env:
           SV_TEST_RUNNER: ${{ runner.environment }}
-        run: ./scripts/windows/smoke.ps1
+        run: ./scripts/windows/test-user.ps1
       - name: Upload verified installer and SHA-256 only
         id: artifact
         uses: actions/upload-artifact@v7
@@ -78,7 +79,8 @@ jobs:
           @"
           ## Secret Vault ${{ steps.package.outputs.version }} · Windows x64
           [Download installer and checksum](${{ steps.artifact.outputs.artifact-url }})
-          - Unsigned NSIS installer for the current user
+          - Unsigned NSIS installer for the current user (Windows 10 22H2 / Windows 11 x64)
+          - Tested in a fresh standard user profile on Windows Server 2025
           - Installer SHA-256 ``${{ steps.package.outputs.sha256 }}``
           - Source ``${{ github.sha }}``
           "@ >> $env:GITHUB_STEP_SUMMARY

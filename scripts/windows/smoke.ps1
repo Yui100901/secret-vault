@@ -4,6 +4,22 @@ Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:SV_TEST_RUNNER -ne 'github-hosted') {
     throw 'Installer smoke tests require a disposable GitHub-hosted Windows runner.'
 }
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+    $identity.Name.Split('\')[-1] -notmatch '^sv[a-f0-9]{12}$') {
+    throw 'Expected the disposable standard user.'
+}
+# Start-Process can inherit the runner environment. Use the new account's profile.
+$env:USERNAME = $identity.Name.Split('\')[-1]
+$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+if (!(Split-Path $env:USERPROFILE -Leaf).StartsWith($env:USERNAME) -or
+    !$env:LOCALAPPDATA.StartsWith("$env:USERPROFILE\")) { throw 'Unexpected user profile' }
+$env:TMP = $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+[void][IO.Directory]::CreateDirectory($env:TEMP)
+Write-Host 'PASS Fresh Windows profile without administrator rights'
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
 $version = $config.version
@@ -27,11 +43,19 @@ function Assert-Check([bool]$Passed, [string]$Description) {
 function Get-Digest([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
-function Invoke-Setup([string]$Installer) {
+function Invoke-Setup([string]$Installer, [switch]$ExpectRejection) {
     # Keep the test harness on the parent PATH, but no developer tools on the installer PATH.
-    $systemPath = "$env:SystemRoot\System32;$env:SystemRoot"
-    $process = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait -Environment @{ PATH = $systemPath }
-    if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+    $originalPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        if (Get-Command node.exe, cargo.exe, rustc.exe -ErrorAction SilentlyContinue) {
+            throw 'Developer tools were found on the installer PATH.'
+        }
+        $process = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait
+    } finally { $env:PATH = $originalPath }
+    if ($ExpectRejection) {
+        Assert-Check ($process.ExitCode -ne 0) 'Older installer rejected the downgrade'
+    } elseif ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
 }
 function Install-Package([string]$Installer, [string]$ExpectedVersion) {
     Invoke-Setup $Installer
@@ -65,13 +89,16 @@ function Test-InstalledApp([string]$Phase) {
 $hashLine = (Get-Content -LiteralPath "$setup.sha256" -Raw).TrimEnd()
 Assert-Check ($hashLine -ceq "$(Get-Digest $setup)  $(Split-Path $setup -Leaf)") 'Installer SHA-256 and filename'
 Assert-Check ((Get-AuthenticodeSignature -LiteralPath $setup).Status -eq 'NotSigned') 'Package is explicitly unsigned'
-$scratch = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("vault-" + [guid]::NewGuid()))).FullName
+$scratch = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("vault-" + [guid]::NewGuid()))).FullName
 
 Install-Package $baseline '0.0.0'
 Test-InstalledApp create
 $before = Get-Digest $database
 Install-Package $setup $version
 Assert-Check ((Get-Digest $database) -eq $before) 'Upgrade preserved the database byte for byte'
+Invoke-Setup $baseline -ExpectRejection
+Assert-Check (((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -eq $version) -and
+    ((Get-Digest $exe) -eq (Get-Digest $release)) -and ((Get-Digest $database) -eq $before)) 'Downgrade left app and database intact'
 Test-InstalledApp upgrade
 $before = Get-Digest $database
 Uninstall-Package

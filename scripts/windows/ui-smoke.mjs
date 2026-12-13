@@ -59,18 +59,24 @@ async function attach(child, port) {
   const url = 'http://127.0.0.1:' + port
   const deadline = Date.now() + 45000
   let browser
+  stage = 'wait for local WebView2 endpoint'
   while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
     if (!browser?.isConnected()) {
       try {
-        browser = await chromium.connectOverCDP(url, { timeout: 3000 })
+        const endpoint = await fetch(url + '/json/version', { signal: AbortSignal.timeout(2000) })
+        if (!endpoint.ok) throw new Error('WebView2 is not ready')
+        stage = 'attach Playwright to WebView2'
+        browser = await chromium.connectOverCDP(url, { timeout: 10000 })
       } catch {
         await delay(300)
         continue
       }
     }
+    stage = 'find local Secret Vault webview'
     const pages = browser.contexts().flatMap(context => context.pages())
-      .filter(page => /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(page.url()))
+      .filter(page => ['http://tauri.localhost', 'https://tauri.localhost'].includes(new URL(page.url()).origin))
     if (pages.length === 1 && await pages[0].title() === 'Secret Vault') {
+      stage = 'wait for Secret Vault welcome screen'
       const page = pages[0]
       page.setDefaultTimeout(20000)
       await page.bringToFront()
@@ -212,10 +218,14 @@ async function exercise(page, child) {
 
   async function selectFile(trigger, file) {
     await click(trigger)
+    const operation = stage
+    stage = operation + ' / choose file'
     await run('pwsh.exe', ['-NoProfile', '-File', 'scripts/windows/select-file.ps1',
       '-ProcessId', String(child.pid), '-FilePath', file,
     ], { cwd: repo, windowsHide: true, timeout: 60000 })
+    stage = operation + ' / complete operation'
     await modal.waitFor({ state: 'detached', timeout: 45000 })
+    stage = operation
   }
 
   const create = phase === 'create' || phase === 'restore'
@@ -316,6 +326,7 @@ try {
 } catch (error) {
   const safeTypes = ['Error', 'TypeError', 'TimeoutError', 'RangeError', 'AbortError']
   const type = safeTypes.includes(error?.name) ? error.name : 'Failure'
-  console.error('FAIL Windows installed application: ' + phase + ' / ' + stage + ' / ' + type)
+  const line = error?.stack?.match(/ui-smoke\.mjs:(\d+):\d+/)?.[1] ?? '?'
+  console.error('FAIL Windows installed application: ' + phase + ' / ' + stage + ' / ' + type + ' at line ' + line)
   process.exitCode = 1
 }
