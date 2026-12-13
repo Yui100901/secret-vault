@@ -1,0 +1,87 @@
+# Only run on a fresh, disposable GitHub-hosted Windows runner. Never touch a personal vault.
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:SV_TEST_RUNNER -ne 'github-hosted') {
+    throw 'Installer smoke tests require a disposable GitHub-hosted Windows runner.'
+}
+Set-Location (Resolve-Path "$PSScriptRoot/../..")
+$config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+$version = $config.version
+$setup = (Resolve-Path "artifacts/windows/$version/Secret-Vault-$version-windows-x64-setup.exe").Path
+$baseline = (Resolve-Path 'src-tauri/target/installer-test/baseline.exe').Path
+$release = (Resolve-Path 'src-tauri/target/x86_64-pc-windows-msvc/release/secret-vault.exe').Path
+$folder = Join-Path $env:LOCALAPPDATA 'Secret Vault'
+$exe = Join-Path $folder 'secret-vault.exe'
+$uninstaller = Join-Path $folder 'uninstall.exe'
+$appData = Join-Path $env:LOCALAPPDATA $config.identifier
+$database = Join-Path $appData 'vault.sqlite3'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Secret Vault'
+if ((Test-Path $folder) -or (Test-Path $appData) -or (Test-Path $uninstallKey)) {
+    throw 'This test requires an unused account without a previous Secret Vault installation.'
+}
+
+function Assert-Check([bool]$Passed, [string]$Description) {
+    if (!$Passed) { throw $Description }
+    Write-Host "PASS $Description"
+}
+function Get-Digest([string]$Path) {
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+function Invoke-Setup([string]$Installer) {
+    # Keep the test harness on the parent PATH, but no developer tools on the installer PATH.
+    $systemPath = "$env:SystemRoot\System32;$env:SystemRoot"
+    $process = Start-Process -FilePath $Installer -ArgumentList '/S' -PassThru -Wait -Environment @{ PATH = $systemPath }
+    if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+}
+function Install-Package([string]$Installer, [string]$ExpectedVersion) {
+    Invoke-Setup $Installer
+    $metadata = Get-ItemProperty -LiteralPath $uninstallKey
+    Assert-Check ($metadata.DisplayVersion -eq $ExpectedVersion) "HKCU version $ExpectedVersion"
+    Assert-Check (($metadata.InstallLocation.Trim('"') -eq $folder) -and (Test-Path $exe) -and (Test-Path $uninstaller)) 'Current-user installation and uninstaller'
+    $stream = [System.IO.File]::OpenRead($exe)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        $stream.Position = 0x3c
+        $stream.Position = $reader.ReadInt32() + 4
+        Assert-Check ($reader.ReadUInt16() -eq 0x8664) 'Installed executable is x64'
+    } finally { $stream.Dispose() }
+    if ($ExpectedVersion -eq $version) {
+        Assert-Check ((Get-Digest $release) -eq (Get-Digest $exe)) 'Installed executable matches the release build'
+    }
+}
+function Uninstall-Package {
+    Invoke-Setup $uninstaller
+    $deadline = [datetime]::UtcNow.AddSeconds(30)
+    while (((Test-Path $exe) -or (Test-Path $uninstaller) -or (Test-Path $uninstallKey)) -and [datetime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 300
+    }
+    Assert-Check (!(Test-Path $exe) -and !(Test-Path $uninstaller) -and !(Test-Path $uninstallKey)) 'Removed application and HKCU uninstall entry'
+}
+function Test-InstalledApp([string]$Phase) {
+    node scripts/windows/ui-smoke.mjs $exe $Phase $scratch
+    if ($LASTEXITCODE -ne 0) { throw "Installed app test failed in phase $Phase" }
+}
+
+$hashLine = (Get-Content -LiteralPath "$setup.sha256" -Raw).TrimEnd()
+Assert-Check ($hashLine -ceq "$(Get-Digest $setup)  $(Split-Path $setup -Leaf)") 'Installer SHA-256 and filename'
+Assert-Check ((Get-AuthenticodeSignature -LiteralPath $setup).Status -eq 'NotSigned') 'Package is explicitly unsigned'
+$scratch = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("vault-" + [guid]::NewGuid()))).FullName
+
+Install-Package $baseline '0.0.0'
+Test-InstalledApp create
+$before = Get-Digest $database
+Install-Package $setup $version
+Assert-Check ((Get-Digest $database) -eq $before) 'Upgrade preserved the database byte for byte'
+Test-InstalledApp upgrade
+$before = Get-Digest $database
+Uninstall-Package
+Assert-Check ((Get-Digest $database) -eq $before) 'Default uninstall preserved the database byte for byte'
+Install-Package $setup $version
+Assert-Check ((Get-Digest $database) -eq $before) 'Reinstall preserved the database byte for byte'
+Test-InstalledApp reinstall
+Test-InstalledApp transfer
+
+# The app has exited. Move only the test fixture to simulate a new device.
+Move-Item -LiteralPath $appData -Destination (Join-Path $scratch 'original-vault')
+Test-InstalledApp restore
+Uninstall-Package
