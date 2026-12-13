@@ -1,0 +1,86 @@
+name: Windows installer
+run-name: Windows x64 installer • ${{ github.event_name }} • ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-installer.yml'
+      - 'scripts/windows/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build and verify NSIS x64
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Restore build dependencies
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+            src-tauri/target/x86_64-pc-windows-msvc/release
+          key: nsis-x64-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            nsis-x64-${{ runner.os }}-
+      - name: Build test baseline and versioned release installer
+        id: package
+        run: pnpm run build:windows --with-baseline
+      - name: Cache dependencies for subsequent installer checks
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target/release
+            src-tauri/target/x86_64-pc-windows-msvc/release
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Test installation, upgrade and uninstall as a standard user
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          SV_TEST_RUNNER: ${{ runner.environment }}
+        run: ./scripts/windows/test-user.ps1
+      - name: Upload verified installer and SHA-256 only
+        id: artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Secret-Vault-${{ steps.package.outputs.version }}-windows-x64
+          path: |
+            artifacts/windows/${{ steps.package.outputs.version }}/*-setup.exe
+            artifacts/windows/${{ steps.package.outputs.version }}/*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Describe the tested package
+        shell: pwsh
+        run: |
+          @"
+          ## Secret Vault ${{ steps.package.outputs.version }} · Windows x64
+          [Download installer and checksum](${{ steps.artifact.outputs.artifact-url }})
+          - Unsigned NSIS installer for the current user (Windows 10 22H2 / Windows 11 x64)
+          - Tested in a fresh standard user profile on Windows Server 2025
+          - Installer SHA-256 ``${{ steps.package.outputs.sha256 }}``
+          - Source ``${{ github.sha }}``
+          "@ >> $env:GITHUB_STEP_SUMMARY

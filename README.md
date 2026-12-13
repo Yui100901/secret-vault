@@ -4,9 +4,30 @@
 
 **v0.1.0-alpha.1 正在开发。** 当前以桌面端为主，移动端尚未完成原生适配。请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
-[首版开发记录](https://github.com/Yui100901/secret-vault/pull/1) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
+[Windows 安装](#windows-安装) · [导入与迁移](#导入与迁移) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
 ![Secret Vault 账号列表、收藏与动态验证码界面，使用虚构数据](docs/desktop.png)
+
+## Windows 安装
+
+目标平台为 Windows 10 22H2 和 Windows 11 的 x64 版本。安装范围为当前用户。运行应用无需安装 Node.js、Rust 或开发工具。安装包内含 WebView2 引导程序，电脑缺少 WebView2 时需要联网下载运行时，装好后可以离线使用密码本。
+
+1. 登录 GitHub，打开 [Windows installer 工作流](https://github.com/Yui100901/secret-vault/actions/workflows/windows-installer.yml)，选择与目标分支和提交对应的成功构建。从 **Artifacts** 下载 `Secret-Vault-<版本>-windows-x64` 并解压。构建产物保留 30 天。
+2. 在解压目录打开 PowerShell，运行下面的命令。确认输出的 SHA-256 与该次构建摘要及同目录的 `.sha256` 文件一致。**当前安装包未签名**，Windows 可能提示发布者未知。校验值只能用来核对文件，请确认构建来源。来源不明或校验不符时停止安装。
+3. 双击 `Secret-Vault-<版本>-windows-x64-setup.exe`，按向导安装。默认程序目录为 `%LOCALAPPDATA%\Secret Vault`。从开始菜单打开 Secret Vault，创建主密码，退出后重新打开并解锁。
+
+```powershell
+Get-FileHash .\Secret-Vault-*-windows-x64-setup.exe -Algorithm SHA256
+Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
+```
+
+### 升级、卸载与换机
+
+- **升级**前先导出加密备份，退出应用，在同一 Windows 用户下运行新版安装包。完成后用原主密码解锁，核对账号、收藏顺序和动态码。安装包禁止降级。
+- **卸载**时在 Windows 的「设置 → 应用」中找到 Secret Vault。默认保留密码本，重装后仍用原主密码解锁。勾选删除应用数据会一并清除本地密码本，请先确认备份可恢复。
+- **换机**时将导出的 `.pvault` 文件带到新设备，创建并解锁新库，点「导入」并输入导出时设置的文件密码。核对记录后再处理旧设备上的数据。详见[导入与迁移](#导入与迁移)。
+
+密码本和程序分开存放。数据库路径为 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。同一 Windows 用户运行开发版与安装版时会访问同一密码本，请勿同时打开两个版本。
 
 ## 日常使用
 
@@ -37,8 +58,6 @@
 
 ## 开发与验证
 
-若首版 PR 尚未合并，请在克隆后执行 `git switch feat/first-local-vault`，然后再安装依赖。
-
 使用 Tauri 2、React、TypeScript、Rust 和 SQLite。准备 Node.js 24、pnpm 11、稳定版 Rust 及 [Tauri 平台开发依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 MSVC C++ 构建工具和 WebView2，Linux 需要 WebKitGTK 4.1 等开发库。
 
 ```sh
@@ -58,8 +77,14 @@ pnpm run build:desktop:debug
 
 核心逻辑在 `crates/vault-core`，原生窗口、文件和剪贴板适配在 `src-tauri`，界面在 `src`。仓库的测试样本和上图均使用虚构数据。
 
+### 构建 Windows 安装包
+
+在 Windows x64 上按上述步骤安装开发依赖后运行 `pnpm run build:windows`。构建使用 MSVC 目标和锁定的依赖，首次构建需要联网获取打包工具。输出位于 `artifacts/windows/<版本>/`，包括 NSIS 安装包和 SHA-256 校验文件。发布新版本时同步更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml`，并刷新对应锁文件。
+
+工作流进入默认分支后，可在 **Actions → Windows installer → Run workflow** 选择分支手动构建。工作流使用一次性 Windows 环境，以同一份源码生成的 `0.0.0` 作为升级测试基线。安装版测试覆盖建库、重启解锁、升级、卸载重装、敏感操作重验、TOTP、原生文件选择器与加密迁移。只有测试通过才上传当前版本，测试基线和测试密码本不随包分发。
+
 ## 接下来的工作
 
-- 在 Windows 真机上验证安装、重启、剪贴板清理与跨设备迁移。
+- 在 Windows 10 和 11 的全新系统上复核交互式安装、缺失 WebView2 时的流程与跨设备迁移。
 - 补充导入冲突预览、密钥逐项删除和备用码使用标记。
 - 接入 Android 系统文件选择器，验证应用切到后台、锁屏与恢复时的行为。

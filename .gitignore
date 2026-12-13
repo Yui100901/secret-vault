@@ -19,3 +19,5 @@ src-tauri/gen/
 .idea/
 .vscode/
 __pycache__/
+
+/artifacts/
