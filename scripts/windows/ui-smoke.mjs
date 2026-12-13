@@ -174,11 +174,13 @@ async function exercise(page, child) {
   async function checkSecrets() {
     stage = 'verify live TOTP without reauthentication'
     await page.locator('.select-entry').filter({ hasText: 'Alpha' }).click()
-    const code = page.locator('.otp-line strong')
-    await code.filter({ hasText: /^\d{3}\s\d{3}$/ }).waitFor()
-    const shown = (await code.textContent()).replace(/\s/g, '')
-    const step = Math.floor(Date.now() / 30000)
-    check([step, step - 1].some(s => expectedTotp(s) === shown))
+    // Capture time and text together so a refresh cannot replace the code between reads.
+    const sample = await page.waitForFunction(() => {
+      const text = document.querySelector('.otp-line strong')?.textContent
+      return /^\d{3}\s\d{3}$/.test(text) && { shown: text.replace(/\s/g, ''), now: Date.now() }
+    })
+    const { shown, now } = await sample.jsonValue()
+    check([now, now - 1000].some(t => expectedTotp(Math.floor(t / 30000)) === shown))
     check(await modal.count() === 0)
     if (phase === 'create') {
       stage = 'copy current TOTP without reauthentication'
@@ -193,12 +195,17 @@ async function exercise(page, child) {
       for (const action of phase === 'create' ? ['查看', '复制'] : ['查看']) {
         stage = 'reject incorrect master for ' + action + label
         check(await revealed.count() === 0)
+        if (action === '复制') {
+          await click('复制用户名')
+          await page.getByRole('status').filter({ hasText: '已复制用户名' }).waitFor()
+        }
         await click(action + label)
         await modal.waitFor()
         await fill('master', 'Fixture-invalid-only')
         await click('验证并' + action)
         await modal.getByRole('alert').filter({ hasText: '密码不正确' }).waitFor()
         check(await revealed.count() === 0)
+        if (action === '复制') await verifyCopy(['alpha-demo'])
         stage = 'verify authorized ' + action + label
         await fill('master', master)
         await click('验证并' + action)
@@ -225,6 +232,8 @@ async function exercise(page, child) {
     ], { cwd: repo, windowsHide: true, timeout: 60000 })
     stage = operation + ' / complete operation'
     await modal.waitFor({ state: 'detached', timeout: 45000 })
+    await page.bringToFront()
+    await page.getByRole('heading', { name: '我的账号' }).waitFor()
     stage = operation
   }
 
@@ -264,6 +273,14 @@ async function exercise(page, child) {
     if (restore) await fill('filePassword', backupPassword)
     await selectFile('选择文件并导入', restore ? backup : csv)
     await checkLists([...manual, ...imported])
+    stage = 'check leading zeros in imported password'
+    await list.filter({ hasText: '独立应用' }).click()
+    await click('查看密码')
+    await fill('master', master)
+    await click('验证并查看')
+    await page.locator('.revealed').waitFor()
+    check(await page.locator('.revealed').textContent() === '000042')
+    await click('隐藏密码')
     if (!restore) {
       stage = 'export encrypted vault through native picker'
       check(!existsSync(backup))

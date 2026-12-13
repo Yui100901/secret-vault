@@ -29,7 +29,6 @@ $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
 $version = $config.version
 $setup = (Resolve-Path "artifacts/windows/$version/Secret-Vault-$version-windows-x64-setup.exe").Path
 $baseline = (Resolve-Path 'src-tauri/target/installer-test/baseline.exe').Path
-$release = (Resolve-Path 'src-tauri/target/x86_64-pc-windows-msvc/release/secret-vault.exe').Path
 $folder = Join-Path $env:LOCALAPPDATA 'Secret Vault'
 $exe = Join-Path $folder 'secret-vault.exe'
 $uninstaller = Join-Path $folder 'uninstall.exe'
@@ -73,9 +72,6 @@ function Install-Package([string]$Installer, [string]$ExpectedVersion) {
         $stream.Position = $reader.ReadInt32() + 4
         Assert-Check ($reader.ReadUInt16() -eq 0x8664) 'Installed executable is x64'
     } finally { $stream.Dispose() }
-    if ($ExpectedVersion -eq $version) {
-        Assert-Check ((Get-Digest $release) -eq (Get-Digest $exe)) 'Installed executable matches the release build'
-    }
 }
 function Uninstall-Package {
     Invoke-Setup $uninstaller
@@ -96,18 +92,24 @@ Assert-Check ((Get-AuthenticodeSignature -LiteralPath $setup).Status -eq 'NotSig
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("vault-" + [guid]::NewGuid()))).FullName
 
 Install-Package $baseline '0.0.0'
+$oldBinary = Get-Digest $exe
 Test-InstalledApp create
 $before = Get-Digest $database
 Install-Package $setup $version
+# Tauri patches the packaged executable with NSIS metadata and then restores the
+# raw Cargo output. Compare actual installed files across upgrade and clean install.
+$upgradedBinary = Get-Digest $exe
+Assert-Check ($upgradedBinary -ne $oldBinary) 'Upgrade replaced the baseline executable'
 Assert-Check ((Get-Digest $database) -eq $before) 'Upgrade preserved the database byte for byte'
 Invoke-Setup $baseline -ExpectRejection
 Assert-Check (((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -eq $version) -and
-    ((Get-Digest $exe) -eq (Get-Digest $release)) -and ((Get-Digest $database) -eq $before)) 'Downgrade left app and database intact'
+    ((Get-Digest $exe) -eq $upgradedBinary) -and ((Get-Digest $database) -eq $before)) 'Downgrade left app and database intact'
 Test-InstalledApp upgrade
 $before = Get-Digest $database
 Uninstall-Package
 Assert-Check ((Get-Digest $database) -eq $before) 'Default uninstall preserved the database byte for byte'
 Install-Package $setup $version
+Assert-Check ((Get-Digest $exe) -eq $upgradedBinary) 'Fresh installation matches the upgraded executable'
 Assert-Check ((Get-Digest $database) -eq $before) 'Reinstall preserved the database byte for byte'
 Test-InstalledApp reinstall
 Test-InstalledApp transfer
