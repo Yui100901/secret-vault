@@ -10,13 +10,17 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) 
     $identity.Name.Split('\')[-1] -notmatch '^sv[a-f0-9]{12}$') {
     throw 'Expected the disposable standard user.'
 }
-# Start-Process can inherit the runner environment. Use the new account's profile.
+# Known folders can expand the runner's inherited USERPROFILE. Resolve the actual
+# profile loaded by Windows from the standard user's SID before starting any child.
 $env:USERNAME = $identity.Name.Split('\')[-1]
-$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
-if (!(Split-Path $env:USERPROFILE -Leaf).StartsWith($env:USERNAME) -or
-    !$env:LOCALAPPDATA.StartsWith("$env:USERPROFILE\")) { throw 'Unexpected user profile' }
+$profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)"
+$env:USERPROFILE = Get-ItemPropertyValue -LiteralPath $profileKey -Name ProfileImagePath
+if ((Split-Path $env:USERPROFILE -Leaf) -notlike "$env:USERNAME*" -or
+    !(Test-Path $env:USERPROFILE -PathType Container)) { throw 'Unexpected user profile for the test SID' }
+$env:HOMEDRIVE = Split-Path $env:USERPROFILE -Qualifier
+$env:HOMEPATH = Split-Path $env:USERPROFILE -NoQualifier
+$env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData\Local'
+$env:APPDATA = Join-Path $env:USERPROFILE 'AppData\Roaming'
 $env:TMP = $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
 [void][IO.Directory]::CreateDirectory($env:TEMP)
 Write-Host 'PASS Fresh Windows profile without administrator rights'
