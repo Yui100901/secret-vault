@@ -94,7 +94,7 @@ jobs:
             src-tauri/target/${{ matrix.target }}-linux-android/release
       - name: Install and run offline smoke test on Android 15
         if: matrix.target == 'x86_64'
-        timeout-minutes: 12
+        timeout-minutes: 20
         env:
           SV_TEST_RUNNER: ${{ runner.environment }}
         run: bash scripts/android/emulator.sh "${{ steps.package.outputs.apk }}"

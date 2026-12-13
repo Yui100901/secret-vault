@@ -72,8 +72,15 @@ def native_file(path):
     click('dialog .primary')
     time.sleep(1.5)
     if wayland:
-        subprocess.run(['wtype', '-M', 'ctrl', '-k', 'l', '-m', 'ctrl', '-s', '300',
-                        '-M', 'ctrl', '-k', 'a', '-m', 'ctrl', str(path), '-s', '500', '-k', 'Return'], timeout=8, check=True)
+        # Wait for the virtual keyboard seat before sending GTK shortcuts. Paste
+        # once instead of racing its asynchronous completion model per character.
+        subprocess.run(['wl-copy', '--type', 'text/plain;charset=utf-8'],
+                       input=os.fsencode(path), timeout=5, check=True)
+        subprocess.run(['wtype', '-s', '600',
+                        '-M', 'ctrl', '-k', 'l', '-m', 'ctrl', '-s', '450',
+                        '-M', 'ctrl', '-k', 'a', '-m', 'ctrl', '-s', '150',
+                        '-M', 'ctrl', '-k', 'v', '-m', 'ctrl', '-s', '900',
+                        '-k', 'Return', '-s', '400'], timeout=9, check=True)
     else:
         subprocess.run(['xdotool', 'key', 'ctrl+l', 'sleep', '0.3', 'key', 'ctrl+a', 'type', '--delay', '4', str(path)],
                        timeout=8, check=True)
@@ -87,6 +94,14 @@ def clipboard():
     return subprocess.check_output(command, timeout=5)
 
 
+def copy_totp():
+    click('button[aria-label="复制当前动态验证码"]')
+    wait(lambda: js("return document.querySelector('[role=status]')?.textContent.includes('已复制当前')"),
+         'copy TOTP')
+    if not re.fullmatch(rb'[0-9]{6}', clipboard()) or js("return !!document.querySelector('dialog[open]')"):
+        raise RuntimeError('Expected a direct six-digit TOTP copy')
+
+
 def exercise():
     fill('master', master)
     fill('confirm', master)
@@ -95,14 +110,7 @@ def exercise():
     native_file(fixtures / 'transfer/all.json')
     wait(lambda: js("return document.querySelectorAll('.select-entry').length === 3"), 'JSON import')
     print('PASS native JSON import')
-    click('button[aria-label="复制当前动态验证码"]')
-    wait(lambda: js("return document.querySelector('[role=status]')?.textContent.includes('已复制当前')"),
-         'copy TOTP')
-    if not re.fullmatch(rb'[0-9]{6}', clipboard()) or js("return !!document.querySelector('dialog[open]')"):
-        raise RuntimeError('Expected a direct six-digit TOTP copy')
-    replacement = b'non-secret-clipboard-replacement'
-    writer = ['wl-copy'] if wayland else ['xclip', '-selection', 'clipboard', '-i']
-    subprocess.run(writer, input=replacement, check=True, timeout=5)
+    copy_totp()
     print('PASS native clipboard and TOTP')
     click('button[aria-label="查看密码"]')
     fill('master', 'invalid-fixture')
@@ -112,6 +120,16 @@ def exercise():
     fill('master', master)
     click('dialog .primary')
     wait(lambda: js("return !!document.querySelector('.revealed')"), 'reauthentication')
+    # A separate native window must conceal a visible value even if the user
+    # does not open a new panel or change the selected record.
+    with subprocess.Popen(['zenity', '--info', '--text=Temporary focus test']) as other:
+        try:
+            wait(lambda: js("return !document.hasFocus() && !document.querySelector('.revealed')"),
+                 'hide on external focus loss')
+        finally:
+            other.terminate()
+    wait(lambda: js("return document.hasFocus() && !document.querySelector('.revealed')"),
+         'focus restored without the secret')
     click('button[aria-label="导入账号"]')
     native_file(fixtures / 'csv/01-chromium.csv')
     wait(lambda: js("return document.querySelectorAll('.select-entry').length > 3 && !document.querySelector('.revealed')"),
@@ -125,6 +143,13 @@ def exercise():
     native_file(backup)
     if backup.stat().st_mode & 0o777 != 0o600 or not backup.read_bytes().startswith(b'PVLTFILE'):
         raise RuntimeError('Expected private encrypted file')
+    # Re-arm Secret Vault's sensitive clipboard timer after the last chooser.
+    copy_totp()
+    replacement = b'non-secret-clipboard-replacement'
+    writer = ['wl-copy'] if wayland else ['xclip', '-selection', 'clipboard', '-i']
+    subprocess.run(writer, input=replacement, check=True, timeout=5)
+    if clipboard() != replacement:
+        raise RuntimeError('Unable to install an independent clipboard owner')
     click('button[aria-label="锁定密码本"]')
     wait(lambda: js("return !!document.querySelector('.welcome')"), 'lock')
     if clipboard() != replacement:

@@ -113,7 +113,7 @@ jobs:
           (cd installer && sha256sum --check ./*.sha256)
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ./installer/*.deb webkit2gtk-driver dbus-x11 \
-            xvfb xauth xdotool xclip openbox sway wtype wl-clipboard fonts-noto-cjk
+            xvfb xauth xdotool xclip openbox sway wtype wl-clipboard fonts-noto-cjk zenity
       - name: Exercise WebKitGTK, native chooser, focus and clipboard
         env:
           SV_TEST_RUNNER: ${{ runner.environment }}

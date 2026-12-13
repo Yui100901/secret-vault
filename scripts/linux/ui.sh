@@ -16,7 +16,7 @@ if [[ $GDK_BACKEND == x11 ]]; then
     python3 -u scripts/linux/ui.py'
 fi
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
-echo 'output * resolution 1366x900' > "$HOME/sway.conf"
+printf '%s\n' 'xwayland disable' 'output * resolution 1366x900' > "$HOME/sway.conf"
 exec dbus-run-session -- bash -ec '
   sway --config "$HOME/sway.conf" &
   compositor=$!
@@ -25,6 +25,12 @@ exec dbus-run-session -- bash -ec '
     for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
       if [[ -S $socket ]]; then
         export WAYLAND_DISPLAY=${socket##*/}
+        # A headless compositor has no physical input. Keep a keyboard attached
+        # across file dialogs so GTK sees a stable seat between wtype invocations.
+        wtype -M shift -m shift -s 300000 &
+        keyboard=$!
+        trap "kill $keyboard $compositor 2>/dev/null || true" EXIT
+        sleep 1
         python3 -u scripts/linux/ui.py
         exit
       fi

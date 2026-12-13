@@ -1,4 +1,5 @@
 """Exercise a disposable emulator through Android accessibility. Never log UI contents."""
+import hmac
 import os
 import re
 import subprocess
@@ -119,6 +120,70 @@ def choose_document(filename=None):
     raise RuntimeError('Could not select a local file using Android DocumentsUI')
 
 
+def verify_secrets():
+    nodes = wait_ui('取消收藏 示例邮箱')
+    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+    # Use the emulator clock and the public SHA-1 test vector from all.json.
+    start = int(shell('date', '+%s')) - 1
+    nodes = wait_ui('复制当前动态验证码')
+    finish = int(shell('date', '+%s'))
+    def code(step):
+        digest = hmac.digest(b'12345678901234567890', step.to_bytes(8, 'big'), 'sha1')
+        offset = digest[-1] & 15
+        value = int.from_bytes(digest[offset:offset+4], 'big') & 0x7fffffff
+        return f'{value % 1000000:06d}'
+    shown = {''.join(label(n).split()) for n in nodes}
+    assert any(code(t) in shown for t in range(start//30, finish//30+1)), 'Incorrect TOTP'
+    tap(available(nodes, '复制当前动态验证码'))
+    wait_ui('查看密码')
+    print('PASS Android live TOTP and direct copy without a master prompt')
+    for title, expected in [
+            ('应用专用密钥', 'DEMO_KEY_NOT_REAL'),
+            ('TOTP 原始密钥', 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'),
+            ('备用码 · 2 个', '0012-0034')]:
+        press('查看' + title)
+        fill_and_submit('验证并查看', 'WrongMasterTest')
+        wait_ui('密码不正确或加密数据已损坏。')
+        fill_and_submit('验证并查看', MASTER)
+        nodes = wait_ui('隐藏' + title)
+        assert any(expected in label(n) for n in nodes), 'Incorrect revealed fixture'
+        tap(available(nodes, '隐藏' + title))
+        press('复制' + title)
+        fill_and_submit('验证并复制', MASTER)
+        wait_ui('查看' + title)
+    print('PASS Android key, TOTP seed and backup code reauthentication')
+    press('返回列表')
+
+
+def json_roundtrip():
+    press('导出全部账号')
+    nodes = wait_ui('验证并导出')
+    selector = next(n for n in nodes if n['class'] == 'android.widget.Spinner' or
+                    '加密备份 · .pvault' in label(n))
+    tap(selector)
+    press('明文 JSON')
+    nodes = wait_ui('验证并导出')
+    assert any('任何拿到文件的人都能查看' in label(n) for n in nodes), 'Missing plaintext warning'
+    fill_and_submit('验证并导出', MASTER)
+    choose_document()
+    wait_ui('我的账号')
+    path = '/sdcard/Download/secret-vault.json'
+    shell('test', '-s', path)
+    # Only clear the just-created synthetic vault on this workflow's private AVD.
+    name = subprocess.check_output(['adb', 'emu', 'avd', 'name'], encoding='utf8')
+    assert name.splitlines()[0].strip() == 'vault-ci'
+    assert 'Success' in shell('pm', 'clear', APP)
+    launch()
+    enter_vault(True)
+    press('导入账号')
+    press('选择文件并导入')
+    choose_document('secret-vault.json')
+    wait_ui('取消收藏 示例邮箱')
+    wait_ui('取消收藏 演示密钥')
+    shell('rm', '-f', path)
+    print('PASS Android plaintext JSON warning, export and empty-vault restore')
+
+
 def transfer():
     press('导入账号')
     fill_and_submit('选择文件并导入', FILE_PASSWORD)
@@ -132,6 +197,8 @@ def transfer():
     wait_ui('我的账号')
     shell('test', '-s', '/sdcard/Download/secret-vault.pvault')
     print('PASS Android system picker and encrypted export')
+    json_roundtrip()
+    verify_secrets()
     press('导入账号')
     press('选择文件并导入')
     choose_document('BrowserAccounts')
