@@ -121,6 +121,8 @@ pub struct Account {
 }
 #[derive(Serialize)]
 pub struct State {
+    /// Opaque version of the entire reviewed session, including layout.
+    pub version: String,
     pub entries: Vec<Account>,
     pub layout: Layout,
 }

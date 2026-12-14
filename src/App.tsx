@@ -231,7 +231,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     }
   }
   const close = () => setPanel(undefined)
-  const dialogs = { cancel: close, commit }
+  const dialogs = { cancel: close, commit, version:state.version }
   function switchView(nextView: View) {
     setView(nextView)
     setDetails(false)
@@ -347,10 +347,10 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
       </section>}
     </main>
     {message?.locale === locale && <div className="toast" role="status"><CheckCircle2 size={16}/>{message.text}</div>}
-    {panel === 'master' && <ChangeMaster cancel={close} lock={lock} />}
+    {panel === 'master' && <ChangeMaster version={state.version} cancel={close} lock={lock} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} accounts={state.entries} account={panel === 'edit' ? account : undefined} />}
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
-    {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs}
+    {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs} accounts={state.entries}
       exporting={panel !== 'import'} account={panel === 'exportOne' ? account : undefined}
       done={text => { close(); notify(text) }} picking={value => {
         picking.current = value

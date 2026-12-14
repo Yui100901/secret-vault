@@ -182,6 +182,7 @@ pub(super) fn export_file(
     epoch: u64,
     format: &str,
     bytes: &[u8],
+    version: &str,
 ) -> Result<()> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_FILE {
         return Err(Error::Invalid);
@@ -200,11 +201,11 @@ pub(super) fn export_file(
     }
     let result = (|| {
         for chunk in bytes.chunks(64 * 1024) {
-            bridge.require_open(epoch)?;
+            bridge.require_version(epoch, version)?;
             file.write_all(chunk).map_err(|_| Error::Io)?;
         }
         file.sync_all().map_err(|_| Error::Io)?;
-        bridge.require_open(epoch)
+        bridge.require_version(epoch, version)
     })();
     if result.is_err() {
         let _ = file.set_len(0);

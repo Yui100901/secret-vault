@@ -60,6 +60,7 @@ try {
     Object.assign(entries[6], { name: 'Microsoft', username: 'demo', email: 'work@example.test' })
     entries[7].name = 'long-' + 'b'.repeat(120)
     const state = {
+      version:'review-v1',
       entries,
       layout: {
         allIds: entries.map((e) => e.id),
@@ -117,6 +118,7 @@ try {
             fixture.website = [r.id,r.position]
             return
           case 'save':
+            fixture.savedVersion = r.version
             fixture.saved = r.draft
             return state
           case 'sort':
@@ -273,6 +275,7 @@ try {
     await btn('验证并保存').click()
     await page.locator('dialog').waitFor({state:'detached'})
     const edits=await page.evaluate(()=>window.vaultTest.saved)
+    assert.equal(await page.evaluate(()=>window.vaultTest.savedVersion),'review-v1')
     assert.deepEqual(edits.removeKeys,[0])
     assert.equal(edits.password,raw)
     assert.equal(edits.fieldEdits[1].value,raw)
