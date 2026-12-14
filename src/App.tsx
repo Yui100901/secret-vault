@@ -2,19 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpFromLine, ArrowUpDown, CheckCircle2,
-  KeyRound, LockKeyhole, Plus, Search, ShieldCheck, Star, X,
+  HardDrive, KeyRound, LockKeyhole, Plus, Search, ShieldCheck, Star, X,
 } from 'lucide-react'
 import { api, errorCode, VaultError, type ErrorCode, type Account, type Mode, type State, type View } from './api'
 import { LanguageSwitch, useLanguage, type Messages } from './i18n'
 import { AccountDetails } from './AccountDetails'
 import { ChangeMaster, EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
 import { accountName, Brand, clearSensitiveInputs, MasterInput, Notice, takeValue, useAction } from './ui'
+import { Snapshots } from './Snapshots'
 import './styles.css'
 
-type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'master'
+type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'master' | 'snapshots'
 const IDLE_MS = 5 * 60 * 1000
 
-function Welcome({ first, open }: { first: boolean; open: (state: State) => void }) {
+function Welcome({ first, open, lock }: { first: boolean; open: (state: State, importing:boolean) => void; lock:()=>void }) {
+  const [importing, setImporting] = useState(false)
+  const [restore, setRestore] = useState(false)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
   useEffect(() => {
@@ -28,6 +31,7 @@ function Welcome({ first, open }: { first: boolean; open: (state: State) => void
       <p className="muted">{first
         ? t.createHelp
         : t.unlockHelp}</p>
+      {first && importing && <p className="setup-help">{t.startHelp}</p>}
       <form className="stack" autoComplete="off" onSubmit={e => {
         e.preventDefault()
         const master = takeValue(e.currentTarget, 'master')
@@ -35,16 +39,25 @@ function Welcome({ first, open }: { first: boolean; open: (state: State) => void
         void run(async () => {
           if (first && Array.from(master).length < 8) throw new VaultError('SHORT_MASTER')
           if (first && master !== confirmation) throw new VaultError('MASTER_MISMATCH')
-          open(first ? await api.create(master) : await api.unlock(master))
+          open(first ? await api.create(master) : await api.unlock(master), importing)
         })
       }}>
         <MasterInput first={first} label={first ? t.setMaster : t.master} />
         {first && <MasterInput first name="confirm" label={t.confirmMaster} />}
         <Notice code={error} />
         <button className="primary" disabled={busy}><LockKeyhole size={17} />
-          {busy ? t.working : first ? t.create : t.unlock}
+          {busy ? t.working : first ? importing ? t.createImport : t.create : t.unlock}
         </button>
       </form>
+      {first && <div className="setup-paths">
+        <button type="button" disabled={busy} onClick={() => setImporting(!importing)}>
+          {importing ? t.startNew : t.startImport}
+        </button>
+        <button type="button" disabled={busy} onClick={() => { clearSensitiveInputs(); setRestore(true) }}>
+          {t.restoreStart}
+        </button>
+      </div>}
+      {first && restore && <Snapshots cancel={() => setRestore(false)} lock={lock} />}
       <footer><ShieldCheck size={15} />{t.offline}</footer>
     </section>
   </main>
@@ -83,13 +96,13 @@ function filteredEntries(view: View, state: State, mode: Mode, query: string, lo
   return items
 }
 
-function Vault({ initial, lock }: { initial: State; lock: () => void }) {
+function Vault({ initial, lock, importing }: { initial: State; lock: () => void; importing:boolean }) {
   const { locale, t } = useLanguage()
   const [state, setState] = useState(initial)
   const [view, setView] = useState<View>('all')
   const [selected, setSelected] = useState<string>()
   const [details, setDetails] = useState(false)
-  const [panel, setPanel] = useState<Panel>()
+  const [panel, setPanel] = useState<Panel | undefined>(importing ? 'import' : undefined)
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState<{ locale: string; text: string }>()
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 780px)').matches)
@@ -269,6 +282,8 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
         </button>
         <button className="ghost" title={t.exportAll} aria-label={t.exportAll} disabled={busy || !state.entries.length}
           onClick={() => setPanel('export')}><ArrowDownToLine size={17} /><span>{t.export}</span></button>
+        <button className="ghost" title={t.snapshots} aria-label={t.snapshots} disabled={busy}
+          onClick={() => setPanel('snapshots')}><HardDrive size={17} /><span>{t.backupShort}</span></button>
         <button className="ghost" title={t.changeMaster} aria-label={t.changeMaster} disabled={busy}
           onClick={() => setPanel('master')}><KeyRound size={17} /><span>{t.changeMaster}</span></button>
         <button aria-label={t.lockVault} title={t.lockVault} onClick={lock}><LockKeyhole size={16} /><span>{t.lock}</span></button>
@@ -347,6 +362,11 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
       </section>}
     </main>
     {message?.locale === locale && <div className="toast" role="status"><CheckCircle2 size={16}/>{message.text}</div>}
+    {panel === 'snapshots' && <Snapshots version={state.version} cancel={close} lock={lock}
+      saved={text => { close(); notify(text) }} picking={value => {
+        picking.current = value
+        if (!value && document.hidden) lock()
+      }} />}
     {panel === 'master' && <ChangeMaster version={state.version} cancel={close} lock={lock} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} accounts={state.entries} account={panel === 'edit' ? account : undefined} />}
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
@@ -363,6 +383,7 @@ export default function App() {
   const { t } = useLanguage()
   const [status, setStatus] = useState<'loading' | 'empty' | 'locked' | 'error'>('loading')
   const [initial, setInitial] = useState<State>()
+  const [importing, setImporting] = useState(false)
   const [error, setError] = useState<ErrorCode>()
   const [retry, setRetry] = useState(0)
   const locking = useRef(false)
@@ -408,13 +429,13 @@ export default function App() {
     }
   }, [check, failed, lock, retry])
 
-  if (initial) return <Vault initial={initial} lock={lock} />
+  if (initial) return <Vault initial={initial} lock={lock} importing={importing} />
   if (status === 'empty' || status === 'locked') {
     const token = generation.current
-    return <Welcome first={status === 'empty'} open={state => {
+    return <Welcome first={status === 'empty'} lock={lock} open={(state, importing) => {
       if (token !== generation.current || locking.current) return
       if (document.hidden) lock()
-      else setInitial(state)
+      else { setImporting(importing); setInitial(state) }
     }} />
   }
   return <main className="center-screen">

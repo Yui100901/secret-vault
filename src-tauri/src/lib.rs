@@ -118,6 +118,25 @@ enum Request {
     CopyTotp {
         id: String,
     },
+    Snapshot {
+        version: String,
+    },
+    PrepareRestore {
+        version: String,
+        master: Secret,
+    },
+    ReviewRestore {
+        version: Option<String>,
+        permit: Option<String>,
+        master: Secret,
+    },
+    CancelRestore {
+        token: String,
+    },
+    ConfirmRestore {
+        token: String,
+        confirmed: bool,
+    },
     ConfirmImport {
         token: String,
         mapping: Option<Vec<String>>,
@@ -146,6 +165,8 @@ enum Reply {
     State(State),
     Revealed(vault_core::ViewGrant),
     Code(Code),
+    Permit(String),
+    Restore(vault_core::RestoreReview),
     Imported(ImportOutcome),
     Done,
 }
@@ -346,8 +367,13 @@ impl Bridge {
     }
 
     fn require_open(&self, generation: u64) -> Result<()> {
+        self.require_input(generation, false)
+    }
+
+    fn require_input(&self, generation: u64, restoring: bool) -> Result<()> {
         self.run(generation, false, |vault| {
-            if vault.status() == "open" {
+            let status = vault.status();
+            if status == "open" || (restoring && status == "empty") {
                 Ok(())
             } else {
                 Err(Error::Locked)
@@ -445,10 +471,15 @@ impl Bridge {
 }
 
 #[cfg(not(target_os = "android"))]
-fn pick_input(app: &AppHandle) -> Result<PathBuf> {
+fn pick_input(app: &AppHandle, snapshot: bool) -> Result<PathBuf> {
+    let formats: &[&str] = if snapshot {
+        &["svault"]
+    } else {
+        &["pvault", "json", "csv"]
+    };
     app.dialog()
         .file()
-        .add_filter("Secret Vault", &["pvault", "json", "csv"])
+        .add_filter("Secret Vault", formats)
         .blocking_pick_file()
         .ok_or(Error::Cancelled)?
         .into_path()
@@ -459,6 +490,7 @@ fn pick_input(app: &AppHandle) -> Result<PathBuf> {
 fn pick_output(app: &AppHandle, format: &str) -> Result<PathBuf> {
     let extension = match format {
         "encrypted" => "pvault",
+        "snapshot" => "svault",
         "json" => "json",
         "csv" => "csv",
         _ => return Err(Error::Unsupported),
@@ -513,7 +545,7 @@ fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Resul
         return Err(Error::Invalid);
     }
     let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
+    opts.read(true).write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     #[cfg(windows)]
@@ -526,6 +558,9 @@ fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Resul
             file.write_all(chunk).map_err(|_| Error::Io)?;
         }
         file.sync_all().map_err(|_| Error::Io)?;
+        if bytes.starts_with(b"PVLTSNP1") {
+            verify_copy(&mut file, bytes)?;
+        }
         check()
     })();
     if result.is_err() {
@@ -534,6 +569,41 @@ fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Resul
         let _ = file.sync_all();
     }
     result
+}
+
+fn verify_copy(file: &mut std::fs::File, bytes: &[u8]) -> Result<()> {
+    use std::io::{Read, Seek};
+    file.rewind().map_err(|_| Error::Io)?;
+    if file.metadata().map_err(|_| Error::Io)?.len() != bytes.len() as u64 {
+        return Err(Error::Io);
+    }
+    let mut buf = [0; 16384];
+    for chunk in bytes.chunks(buf.len()) {
+        file.read_exact(&mut buf[..chunk.len()])
+            .map_err(|_| Error::Io)?;
+        if &buf[..chunk.len()] != chunk {
+            return Err(Error::Io);
+        }
+    }
+    Ok(())
+}
+
+fn save_snapshot(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+    version: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        android::export_file(app, bridge, epoch, "snapshot", bytes, version)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let path = pick_output(app, "snapshot")?;
+        write_new(&path, bytes, || bridge.require_version(epoch, version))
+    }
 }
 
 fn dispatch(
@@ -551,13 +621,53 @@ fn dispatch(
             browser::open(app, &url)?;
             return Ok(Reply::Done);
         }
+        Request::Snapshot { version } => {
+            let bytes = bridge.run(epoch, false, |v| v.snapshot(&version))?;
+            save_snapshot(app, bridge, epoch, &version, &bytes)?;
+            return Ok(Reply::Done);
+        }
+        Request::PrepareRestore { version, master } => {
+            let copy = bridge.run(epoch, false, |v| {
+                v.rollback_copy(&version, &master, || bridge.check(epoch))
+            })?;
+            drop(master);
+            save_snapshot(app, bridge, epoch, &version, copy.bytes())?;
+            return bridge.run(epoch, false, |v| {
+                v.authorize_restore(copy).map(Reply::Permit)
+            });
+        }
+        Request::ReviewRestore {
+            version,
+            permit,
+            master,
+        } => {
+            bridge.require_input(epoch, true)?;
+            #[cfg(target_os = "android")]
+            let bytes = android::import_file(app, bridge, epoch, true)?;
+            #[cfg(not(target_os = "android"))]
+            let bytes = {
+                let path = pick_input(app, true)?;
+                bridge.require_input(epoch, true)?;
+                read_input(&path)?
+            };
+            return bridge.run(epoch, false, |v| {
+                v.review_restore(
+                    version.as_deref(),
+                    permit.as_deref(),
+                    &bytes,
+                    &master,
+                    || bridge.check(epoch),
+                )
+                .map(Reply::Restore)
+            });
+        }
         Request::ImportFile { version, password } => {
             bridge.require_version(epoch, &version)?;
             #[cfg(target_os = "android")]
-            let bytes = android::import_file(app, bridge, epoch)?;
+            let bytes = android::import_file(app, bridge, epoch, false)?;
             #[cfg(not(target_os = "android"))]
             let bytes = {
-                let path = pick_input(app)?;
+                let path = pick_input(app, false)?;
                 bridge.require_open(epoch)?;
                 read_input(&path)?
             };
@@ -595,7 +705,10 @@ fn dispatch(
     };
     let transition = matches!(
         request,
-        Request::Unlock { .. } | Request::Create { .. } | Request::ChangeMaster { .. }
+        Request::Unlock { .. }
+            | Request::Create { .. }
+            | Request::ChangeMaster { .. }
+            | Request::ConfirmRestore { .. }
     );
     bridge.run(epoch, transition, |v| match request {
         Request::Status => Ok(Reply::Status(v.status())),
@@ -610,6 +723,15 @@ fn dispatch(
             v.change_master_checked(&master, &password, || bridge.check(epoch))?;
             drop((master, password));
             v.lock();
+            bridge.clear_clipboard(app, true);
+            Ok(Reply::Done)
+        }
+        Request::CancelRestore { token } => {
+            v.cancel_restore(&token);
+            Ok(Reply::Done)
+        }
+        Request::ConfirmRestore { token, confirmed } => {
+            v.confirm_restore(&token, confirmed, || bridge.check(epoch))?;
             bridge.clear_clipboard(app, true);
             Ok(Reply::Done)
         }
@@ -694,6 +816,9 @@ fn dispatch(
             })
         }
         Request::OpenWebsite { .. }
+        | Request::PrepareRestore { .. }
+        | Request::ReviewRestore { .. }
+        | Request::Snapshot { .. }
         | Request::Conceal
         | Request::ImportFile { .. }
         | Request::ExportFile { .. } => Err(Error::Invalid),

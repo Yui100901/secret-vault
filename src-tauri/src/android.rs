@@ -110,8 +110,14 @@ enum Selected {
     Failed,
 }
 
-fn choose(app: &AppHandle, bridge: &Bridge, epoch: u64, extension: &str) -> Result<File> {
-    bridge.require_open(epoch)?;
+fn choose(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+    extension: &str,
+    restoring: bool,
+) -> Result<File> {
+    bridge.require_input(epoch, restoring)?;
     let window = app.get_webview_window("main").ok_or(Error::Locked)?;
     let docs = app.try_state::<Documents>().ok_or(Error::Io)?;
     let response = docs
@@ -132,7 +138,7 @@ fn choose(app: &AppHandle, bridge: &Bridge, epoch: u64, extension: &str) -> Resu
         _ => return Err(Error::Io),
     };
     // Adopt the descriptor before checking the epoch so stale results close it too.
-    bridge.require_open(epoch)?;
+    bridge.require_input(epoch, restoring)?;
     Ok(file)
 }
 
@@ -140,14 +146,15 @@ pub(super) fn import_file(
     app: &AppHandle,
     bridge: &Bridge,
     epoch: u64,
+    restoring: bool,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let mut file = choose(app, bridge, epoch, "")?;
+    let mut file = choose(app, bridge, epoch, "", restoring)?;
     // Content providers may return a pipe without a meaningful file length.
     let mut bytes = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        bridge.require_open(epoch)?;
+        bridge.require_input(epoch, restoring)?;
         if Instant::now() >= deadline {
             return Err(Error::Io);
         }
@@ -172,7 +179,7 @@ pub(super) fn import_file(
     if bytes.is_empty() {
         return Err(Error::Invalid);
     }
-    bridge.require_open(epoch)?;
+    bridge.require_input(epoch, restoring)?;
     Ok(bytes)
 }
 
@@ -189,11 +196,12 @@ pub(super) fn export_file(
     }
     let extension = match format {
         "encrypted" => "pvault",
+        "snapshot" => "svault",
         "json" => "json",
         "csv" => "csv",
         _ => return Err(Error::Unsupported),
     };
-    let mut file = choose(app, bridge, epoch, extension)?;
+    let mut file = choose(app, bridge, epoch, extension, false)?;
     // Never open in truncate mode. Only write a newly created, empty local document.
     let meta = file.metadata().map_err(|_| Error::Io)?;
     if !meta.is_file() || meta.len() != 0 {
@@ -205,6 +213,9 @@ pub(super) fn export_file(
             file.write_all(chunk).map_err(|_| Error::Io)?;
         }
         file.sync_all().map_err(|_| Error::Io)?;
+        if format == "snapshot" {
+            super::verify_copy(&mut file, bytes)?;
+        }
         bridge.require_version(epoch, version)
     })();
     if result.is_err() {

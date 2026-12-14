@@ -126,6 +126,16 @@ try {
             return state
           case 'touch':
             return
+          case 'snapshot': fixture.backupVersion=r.version; return
+          case 'prepareRestore': return 'verified-rollback'
+          case 'reviewRestore':
+            fixture.restoring = {version:r.version,permit:r.permit}
+            return {token:'verified-snapshot',accounts:3}
+          case 'confirmRestore':
+            fixture.replaced=r.confirmed && r.token==='verified-snapshot'
+            fixture.status='locked'
+            return
+          case 'cancelRestore': return
           case 'confirmImport':
             fixture.decision = r
             return {state,added:2,skipped:0}

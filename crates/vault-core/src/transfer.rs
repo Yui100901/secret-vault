@@ -6,14 +6,14 @@ use std::collections::HashSet;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use url::Url;
 
-fn parse_time(value: &str) -> Result<OffsetDateTime> {
+pub(crate) fn parse_time(value: &str) -> Result<OffsetDateTime> {
     if !value.ends_with('Z') {
         return Err(Error::Invalid);
     }
     OffsetDateTime::parse(value, &Rfc3339).map_err(|_| Error::Invalid)
 }
 
-fn validate_layout(layout: &Layout, entries: &[Entry]) -> Result<()> {
+pub(crate) fn validate_layout(layout: &Layout, entries: &[Entry]) -> Result<()> {
     let valid_mode = |mode: &str| matches!(mode, "manual" | "nameAsc" | "updatedDesc");
     if !valid_mode(&layout.all_mode) || !valid_mode(&layout.favorites_mode) {
         return Err(Error::Invalid);

@@ -1,6 +1,18 @@
 import type { Messages } from './zh-CN'
 
 export const en: Messages = {
+  snapshots:'Backup and restore', backupShort:'Backup', restoreStart:'Restore from a snapshot',
+  startImport:'Import existing accounts', startNew:'Create an empty vault', createImport:'Create and import',
+  startHelp:'Set a new master password on this device, then choose a browser CSV, plaintext JSON or .pvault file. Encrypted transfers have their own file password. Keep plaintext files private.',
+  snapshotHelp:'A .svault snapshot includes all accounts, links, favorites and sorting. Restore it with the master password used when it was saved. Changing the password later leaves old snapshots valid.',
+  saveSnapshot:'Save encrypted snapshot', savedSnapshot:'Encrypted snapshot saved and checked.',
+  beforeRestore:'Verify your current master password and save a separate copy of this vault in a safe place so you can roll back.',
+  protectCurrent:'Verify and back up vault', protectedCurrent:'Current vault saved and checked. Choose the snapshot you want to restore.',
+  snapshotMaster:'Master password at backup time', verifySnapshot:'Choose and check snapshot',
+  snapshotImport:'Choose a .svault file. For CSV, JSON or .pvault, use Import accounts.',
+  restoreCount:(n:number)=>'Verified '+n+' account(s). The vault will lock after restore. Unlock with the master password used when the snapshot was saved.',
+  restoreWarning:'This will replace your entire vault. Existing accounts will not be merged. Keep your rollback copy and its master password safe.',
+  acceptReplace:'Replace my entire vault', replaceVault:'Confirm replacement', restoreVault:'Confirm restore',
   customFields: 'Custom fields',
   fieldLabel: 'Field name', fieldValue: 'Value', confidential: 'Sensitive',
   addField: 'Add custom field', removePending: 'Remove on save',
@@ -11,7 +23,7 @@ export const en: Messages = {
   selectExport: 'Choose accounts to export', chooseAll: 'Select all', selectNone: 'Clear selection',
   exportCount:(n:number)=>n+' selected',
   csvEstimate:(ok:number,missUrl:number,missPassword:number)=>ok+' to export, '+(missUrl+missPassword)+' skipped ('+missUrl+' missing a website, '+missPassword+' with a website but no password).',
-  csvLimits: 'CSV keeps only the name, first website, username, password and regular note. Additional URLs, aliases, contact details, keys, TOTP, backup codes, sensitive notes, custom fields, sign-in links and sorting will be omitted. Use encrypted transfer for complete records.',
+  csvLimits: 'CSV keeps only the name, first website, username, password and regular note. Additional URLs, aliases, contact details, keys, TOTP, backup codes, sensitive notes, custom fields, sign-in links and sorting will be omitted. Use encrypted transfer for complete records or a snapshot for the whole vault.',
   inspect: 'Review import', confirmImport:'Confirm import', checkMapping:'Review mapping',
   mapHelp:(n:number)=>'Unrecognized header. Check column positions for '+n+' records. The first row is the header. Ignored columns will be omitted.',
   ignoreColumn:'Ignore column', columnLabel:(n:number)=>'Column '+n,
@@ -248,6 +260,9 @@ export const en: Messages = {
   chooseImport: 'Choose file and import',
 
   errors: {
+    USE_IMPORT:'Choose a .svault snapshot. Use Import accounts for CSV, JSON or .pvault.',
+    USE_RESTORE:'Open this .svault file using Restore from a snapshot.',
+    BAD_SNAPSHOT:'Wrong snapshot password or damaged file. Your vault is unchanged.',
     AUTH: 'Incorrect password or damaged encrypted data.',
     INVALID: 'Invalid input. Check the fields, websites, key format and file contents.',
     BROWSER: 'Could not open the website. Check your default browser.',

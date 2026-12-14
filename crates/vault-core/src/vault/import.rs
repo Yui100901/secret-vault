@@ -50,6 +50,9 @@ pub(super) struct Pending {
 
 fn decode(bytes: &[u8], password: Option<&str>) -> Result<Zeroizing<Vec<u8>>> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    if bytes.starts_with(b"PVLTSNP") {
+        return Err(Error::UseRestore);
+    }
     if bytes.starts_with(b"PVLTFILE") {
         let decrypted = crypto::decrypt_transfer(password.ok_or(Error::Auth)?, bytes)?;
         if !decrypted.trim_ascii_start().starts_with(b"{") {

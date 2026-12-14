@@ -814,3 +814,181 @@ fn import_duplicate_pairs_map_links_to_new_ids() -> Result<()> {
     assert_eq!(r.state.entries[4].login_links[0].account_id, None);
     Ok(())
 }
+
+#[test]
+fn snapshot_roundtrip_preserves_layout_links_and_previous_master() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut src = Vault::open(&dir.path().join("source"))?;
+    src.create(MASTER)?;
+    let id = src.save(account(), None, None)?.layout.all_ids[0].clone();
+    let mut site = Draft::default();
+    site.name = "Hugging Face".into();
+    site.login_links.push(vault_core::LoginLink {
+        provider: "GitHub".into(),
+        account_id: Some(id.clone()),
+    });
+    let site = src.save(site, None, None)?.layout.all_ids[1].clone();
+    src.favorite(&site, true)?;
+    src.order("all", vec![site.clone(), id.clone()])?;
+    src.sort("all", "nameAsc")?;
+    let expected = src.sort("favorites", "updatedDesc")?;
+    let image = src.snapshot(&expected.version)?;
+    excludes(
+        &image,
+        &[
+            MASTER,
+            SEED,
+            PASSWORD,
+            RECOVERY,
+            PRIVATE,
+            TOKEN,
+            "Hugging Face",
+            "GitHub",
+        ],
+    );
+    assert_eq!(src.import(&image, None).err(), Some(Error::UseRestore));
+    src.change_master(MASTER, WRONG)?;
+    assert_eq!(src.snapshot(&expected.version).err(), Some(Error::Locked));
+
+    let path = dir.path().join("new-device");
+    let mut dst = Vault::open(&path)?;
+    let review = dst.review_restore(None, None, &image, MASTER, || Ok(()))?;
+    assert_eq!(review.accounts, 2);
+    assert_eq!(dst.status(), "empty");
+    assert_eq!(
+        dst.confirm_restore(&review.token, false, || Ok(())),
+        Err(Error::Cancelled)
+    );
+    dst.confirm_restore(&review.token, true, || Ok(()))?;
+    assert_eq!(dst.status(), "locked");
+    drop(dst);
+    let mut dst = Vault::open(&path)?;
+    assert_eq!(dst.unlock(WRONG).err(), Some(Error::Auth));
+    let actual = dst.unlock(MASTER)?;
+    assert_eq!(
+        serde_json::to_value(&actual.layout).unwrap(),
+        serde_json::to_value(&expected.layout).unwrap()
+    );
+    assert_eq!(
+        actual.entries[0].login_links[0].account_id.as_deref(),
+        Some(id.as_str())
+    );
+    assert_eq!(dst.reveal(&id, "password", MASTER)?, PASSWORD);
+    assert_eq!(dst.reveal(&id, "key:0", MASTER)?, TOKEN);
+    assert_eq!(dst.reveal(&id, "backup:0", MASTER)?, RECOVERY);
+    assert_eq!(dst.reveal(&id, "totp", MASTER)?, SEED);
+    Ok(())
+}
+
+#[test]
+fn restore_authenticates_both_vaults_and_can_roll_back() -> Result<()> {
+    use std::cell::Cell;
+    let dir = tempdir().unwrap();
+    let mut source = Vault::open(&dir.path().join("source"))?;
+    source.create(MASTER)?;
+    let state = source.import(ALL, None)?.state;
+    let bytes = source.snapshot(&state.version)?;
+    let path = dir.path().join("current");
+    let mut v = Vault::open(&path)?;
+    v.create(WRONG)?;
+    let current = v.save(account(), None, None)?;
+    let version = &current.version;
+    let id = &current.layout.all_ids[0];
+    let grant = v.show(id, "password", WRONG)?;
+    assert_eq!(
+        v.review_restore(None, None, &bytes, MASTER, || Ok(()))
+            .err(),
+        Some(Error::Conflict)
+    );
+    assert_eq!(
+        v.review_restore(Some(version), None, &bytes, MASTER, || Ok(()))
+            .err(),
+        Some(Error::Auth)
+    );
+    assert_eq!(
+        v.rollback_copy(version, MASTER, || Ok(())).err(),
+        Some(Error::Auth)
+    );
+    let old = v.rollback_copy(version, WRONG, || Ok(()))?;
+    let saved = old.bytes().to_vec();
+    let permit = v.authorize_restore(old)?;
+    let review = v.review_restore(Some(version), Some(&permit), &bytes, MASTER, || Ok(()))?;
+    let attempts = Cell::new(0);
+    assert_eq!(
+        v.confirm_restore(&review.token, true, || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() == 2 {
+                Err(Error::Cancelled)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Cancelled)
+    );
+    let mut independent = Vault::open(&path)?;
+    assert_eq!(
+        independent.unlock(WRONG)?.layout.all_ids,
+        current.layout.all_ids
+    );
+    v.confirm_restore(&review.token, true, || Ok(()))?;
+    assert_eq!(v.status(), "locked");
+    assert_eq!(
+        v.visible_value(id, "password", &grant.token).err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(
+        v.confirm_restore(&review.token, true, || Ok(())),
+        Err(Error::Conflict)
+    );
+    assert_eq!(v.unlock(MASTER)?.layout.all_ids, state.layout.all_ids);
+    let mut recover = Vault::open(&dir.path().join("isolated"))?;
+    let review = recover.review_restore(None, None, &saved, WRONG, || Ok(()))?;
+    recover.confirm_restore(&review.token, true, || Ok(()))?;
+    assert_eq!(
+        recover.unlock(WRONG)?.layout.all_ids,
+        current.layout.all_ids
+    );
+    assert_eq!(recover.reveal(id, "password", WRONG)?, PASSWORD);
+    Ok(())
+}
+
+#[test]
+fn restore_denies_damage_cancellation_and_concurrent_creation() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut src = Vault::open(&dir.path().join("source"))?;
+    let state = src.create(MASTER)?;
+    let bytes = src.snapshot(&state.version)?;
+    let path = dir.path().join("empty");
+    let mut v = Vault::open(&path)?;
+    let mut invalid = bytes.clone();
+    invalid[290] ^= 1;
+    for (data, master, expected) in [
+        (ALL, MASTER, Error::UseImport),
+        (b"PVLTSNP2".as_slice(), MASTER, Error::Unsupported),
+        (&bytes[..64], MASTER, Error::BadSnapshot),
+        (&bytes, WRONG, Error::BadSnapshot),
+        (&invalid, MASTER, Error::BadSnapshot),
+        (&bytes[..bytes.len() - 1], MASTER, Error::BadSnapshot),
+    ] {
+        assert_eq!(
+            v.review_restore(None, None, data, master, || Ok(())).err(),
+            Some(expected)
+        );
+        assert_eq!(v.status(), "empty");
+    }
+    let review = v.review_restore(None, None, &bytes, MASTER, || Ok(()))?;
+    v.cancel_restore(&review.token);
+    assert_eq!(
+        v.confirm_restore(&review.token, true, || Ok(())),
+        Err(Error::Conflict)
+    );
+    let review = v.review_restore(None, None, &bytes, MASTER, || Ok(()))?;
+    let mut second = Vault::open(&path)?;
+    second.create(WRONG)?;
+    assert_eq!(
+        v.confirm_restore(&review.token, true, || Ok(())),
+        Err(Error::Conflict)
+    );
+    second.unlock(WRONG)?;
+    Ok(())
+}

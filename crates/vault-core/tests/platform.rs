@@ -44,7 +44,16 @@ fn installed_vault() -> Result<()> {
     }
     assert_eq!(vault.status(), "locked");
     vault.unlock(MASTER)?;
-    check(&mut vault, MASTER)
+    check(&mut vault, MASTER)?;
+    let state = vault.list()?;
+    let image = vault.snapshot(&state.version)?;
+    let dir = tempdir().unwrap();
+    let mut restored = Vault::open(&dir.path().join("snapshot-test.sqlite3"))?;
+    let plan = restored.review_restore(None, None, &image, MASTER, || Ok(()))?;
+    restored.confirm_restore(&plan.token, true, || Ok(()))?;
+    assert_eq!(restored.status(), "locked");
+    restored.unlock(MASTER)?;
+    check(&mut restored, MASTER)
 }
 
 // Each relay job gets a fresh SQLite store. Only ciphertext crosses OS boundaries.
