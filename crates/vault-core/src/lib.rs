@@ -6,6 +6,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Error {
     Auth,
+    UseRestore,
+    UseImport,
+    BadSnapshot,
     Invalid,
     Locked,
     Crypto,
@@ -141,4 +144,4 @@ pub struct ImportResult {
 
 mod records;
 mod vault;
-pub use vault::{ImportOutcome, ImportPreview, Vault, ViewGrant};
+pub use vault::{ImportOutcome, ImportPreview, RestoreReview, RollbackCopy, Vault, ViewGrant};

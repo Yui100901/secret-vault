@@ -457,3 +457,17 @@ button.star.marked { color: #c2830c }
 .scope-list .check-line { padding:8px 2px; cursor:pointer }
 .scope-list input { flex:none }
 .field-card summary { cursor:pointer; color:var(--accent); font-weight:600 }
+
+.setup-paths { display: grid; gap: 8px; margin-top: 12px; grid-template-columns: repeat(auto-fit,minmax(136px,1fr)) }
+.setup-help { margin-top: 12px; font-size: 14px }
+.setup-paths button, .snapshots button { white-space: normal; overflow-wrap: anywhere; padding-block: 6px }
+@media (max-width: 980px) {
+  .toolbar button span { display:none }
+  .toolbar button { padding-inline:0; width:44px }
+}
+@media (max-width: 480px) {
+  .toolbar .brand strong { display:none }
+}
+@media (max-width: 340px) {
+  .toolbar { gap: 3px; padding-inline: 6px }
+}

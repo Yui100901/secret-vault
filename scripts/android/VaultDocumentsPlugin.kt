@@ -86,7 +86,7 @@ internal class DocumentPicker(private val host: MainActivity) {
         }
         val mime = when (extension) {
             "" -> "*/*"
-            "pvault" -> "application/octet-stream"
+            "pvault", "svault" -> "application/octet-stream"
             "csv" -> "text/csv"
             "json" -> "application/json"
             else -> {

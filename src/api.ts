@@ -48,6 +48,7 @@ export interface ImportPreview {
   issues:{row:number;reason:'invalid'|'duplicate'|'conflict'|'sameId'; target:string|null; earlier:number|null}[]
 }
 export type ImportResult = ImportPreview | {state:State; added:number; skipped:number}
+export type RestoreReview = { token:string; accounts:number }
 export type ErrorCode = keyof typeof zhCN.errors
 
 export class VaultError extends Error {
@@ -89,6 +90,11 @@ export const api = {
   copy: (id:string, field:string, master:string) => call<void>('copy',{ id, field, master }),
   totp: (id:string) => call<{ code:string; expiresAt:number }>('totp',{ id }),
   copyTotp: (id:string) => call<void>('copyTotp',{ id }),
+  snapshot: (version:string) => call<void>('snapshot',{version}),
+  prepareRestore: (version:string,master:string) => call<string>('prepareRestore',{version,master}),
+  reviewRestore: (master:string,version?:string,permit?:string) => call<RestoreReview>('reviewRestore',{master,version,permit}),
+  confirmRestore: (token:string,confirmed:boolean) => call<void>('confirmRestore',{token,confirmed}),
+  cancelRestore: (token:string) => call<void>('cancelRestore',{token}),
   importFile: (version:string,password?:string) => call<ImportResult>('importFile',{version,password}),
   confirmImport: (token:string,mapping:string[]|null,keep:number[]) => call<ImportResult>('confirmImport',{token,mapping,keep}),
   dismissImport: (token:string) => call<void>('dismissImport',{token}),

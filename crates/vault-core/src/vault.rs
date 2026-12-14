@@ -16,6 +16,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
 mod edit;
+mod snapshot;
+pub use snapshot::{RestoreReview, RollbackCopy};
 mod import;
 pub use import::{ImportOutcome, ImportPreview};
 mod view;
@@ -42,11 +44,13 @@ pub struct Vault {
     store: Store,
     initialized: bool,
     active: Option<Session>,
+    staged: Option<snapshot::Staged>,
 }
 
 struct Session {
     version: String,
     pending: Option<import::Pending>,
+    restore_permit: Option<String>,
     snapshot: Snapshot,
     daily: Daily,
     last: Instant,
@@ -120,6 +124,7 @@ impl Vault {
             store,
             initialized,
             active: None,
+            staged: None,
         })
     }
     pub fn status(&mut self) -> &'static str {
@@ -159,6 +164,7 @@ impl Vault {
         Ok(())
     }
     pub fn lock(&mut self) {
+        self.staged = None;
         self.active = None;
     }
     pub fn create(&mut self, master: &str) -> Result<State> {
@@ -179,9 +185,11 @@ impl Vault {
         };
         let version = random_id()?;
         self.store.commit(None, &snapshot)?;
+        self.staged = None;
         self.initialized = true;
         self.active = Some(Session {
             pending: None,
+            restore_permit: None,
             version,
             daily,
             snapshot,
@@ -196,6 +204,7 @@ impl Vault {
         let daily = crypto::unlock(&snapshot.header, master)?;
         let session = Session {
             pending: None,
+            restore_permit: None,
             version: random_id()?,
             daily,
             snapshot,
@@ -235,7 +244,9 @@ impl Vault {
         state.version = random_id()?;
         let session = self.active.as_mut().ok_or(Error::Locked)?;
         self.store.commit(Some(&session.snapshot), &next)?;
+        self.staged = None;
         session.pending = None;
+        session.restore_permit = None;
         session.version = state.version.clone();
         session.snapshot = next;
         Ok(state)

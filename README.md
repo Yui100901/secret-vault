@@ -2,7 +2,7 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.5.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.5.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**[v0.6.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.6.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
 **English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
@@ -56,7 +56,7 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 
 ### 创建与解锁
 
-首次打开时输入两遍主密码建立本机密码本。以后每次进入只需解锁一次。建议使用足够长、独立的口令，并在安全的地方保管恢复资料。忘记主密码后，本地没有找回入口。
+首次打开时可输入两遍主密码建立本机密码本。选择「导入已有账号」会在建库后打开导入窗口。已有整库快照时可直接选择「从快照恢复整库」。以后每次进入只需解锁一次。建议使用足够长、独立的口令，并在安全的地方保管恢复资料。忘记主密码后，本地没有找回入口。
 
 | 操作 | 需要的验证 |
 | --- | --- |
@@ -77,6 +77,13 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 - 点网址可在系统浏览器打开 HTTP 或 HTTPS 地址，裸域名默认使用 HTTPS。旁边的复制按钮只复制原文。
 - 查看备用码后可逐条复制。使用后在「编辑 → 管理备用码」删除对应行并验证保存，保存前可以撤销。可改用整组替换，每行一个。仅复制不会删码。
 
+## 整库备份与恢复
+
+- 在工具栏打开「整库备份与恢复」，选择「保存加密快照」，将 `.svault` 保存到应用以外的新文件。保管好**创建快照时的主密码**。更改当前密码后，旧快照依然可用旧密码恢复。
+- 新设备可从首次使用页直接恢复。已有密码本时先解锁，验证当前主密码并另存一份旧库快照。只有备份写入成功并回读一致后，才能继续检查来源快照。
+- 输入来源快照的主密码，选择文件并核对账号数量。确认后会替换整个密码本并锁定，重新解锁后请检查账号、关联、收藏和排序。需要回退时按相同步骤恢复旧库快照。合并账号请使用「导入账号」。
+- [快照格式和兼容性](docs/snapshots.md) · Use **Backup and restore** for a whole-vault copy. Keep the original master password. Restoring replaces all accounts and locks the vault. Use **Import accounts** to merge instead.
+
 ## 导入与迁移
 
 新版本可读取旧库和旧备份。有第三方登录信息时，JSON 和加密备份的内部数据使用 [v2](contracts/transfer-v2.schema.json)，请使用本版或更新版本恢复。无关联信息时仍导出 v1。单条导出不会额外导出提供方账号。导入时仅将同批成功导入的账号互相关联，缺少目标或目标冲突时只保留提供方名称。
@@ -85,6 +92,7 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 
 | 格式 | 用途 | 保留的内容 |
 | --- | --- | --- |
+| 整库快照 `.svault` | 整体恢复，不参与账号合并 | 加密库头、全部记录和布局。使用生成快照时的主密码 |
 | 加密迁移文件 `.pvault` | 推荐用于换机，可导出当前账号、勾选的账号或全部账号 | 完整记录、收藏和顺序。导出时另设文件密码，导入时输入该密码 |
 | 明文 JSON | 完整迁移或自行检查数据 | 与加密迁移相同，包含原始密钥和备用码 |
 | 明文 CSV | 与浏览器交换 | 导入常见 Chromium、Edge、Firefox 等表头，备注进入敏感区。导出仅包括同时有网址和密码的账号，保留名称、首个网址、用户名、密码和普通备注 |

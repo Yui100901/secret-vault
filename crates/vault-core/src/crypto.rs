@@ -215,7 +215,7 @@ pub(crate) fn unlock(header: &Header, password: &str) -> Result<Daily> {
     header.read_daily(&kek)
 }
 
-fn authenticate(header: &Header, password: &str) -> Result<(Daily, Reveal)> {
+pub(crate) fn authenticate(header: &Header, password: &str) -> Result<(Daily, Reveal)> {
     header.validate()?;
     let kek = derive(password, &header.salt)?;
     header.read_both(&kek)

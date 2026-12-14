@@ -97,6 +97,33 @@ impl Store {
         Ok(snapshot)
     }
 
+    /// Full replacement is never allowed through the normal row update path.
+    /// Rollback journal protects the old vault until the final commit.
+    pub(crate) fn replace(
+        &mut self,
+        expected: Option<&Snapshot>,
+        new: &Snapshot,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_snapshot(&tx)?.as_ref() != expected {
+            return Err(Error::Conflict);
+        }
+        check()?;
+        tx.execute_batch(
+            "DELETE FROM entries; DELETE FROM vault_layout; DELETE FROM vault_header;",
+        )?;
+        initialize(&tx, new)?;
+        if read_snapshot(&tx)?.as_ref() != Some(new) {
+            return Err(Error::Corrupt);
+        }
+        check()?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn commit(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> Result<()> {
         let tx = self
             .db
