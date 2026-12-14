@@ -41,6 +41,19 @@ impl From<&Entry> for Account {
             key_labels: e.keys.iter().map(|k| k.label.clone()).collect(),
             backup_count: e.backup_codes.len(),
             login_links: e.login_links.clone(),
+            fields: e
+                .fields
+                .iter()
+                .map(|f| crate::Field {
+                    label: f.label.clone(),
+                    sensitive: f.sensitive,
+                    value: if f.sensitive {
+                        String::new()
+                    } else {
+                        f.value.clone()
+                    },
+                })
+                .collect(),
             sensitive_fields: e
                 .fields
                 .iter()
@@ -108,7 +121,18 @@ impl Codec<'_> {
         Ok(())
     }
     pub fn seal_fields(&self, entry: &mut Entry) -> Result<()> {
+        self.seal_changes(entry, &Default::default())
+    }
+    /// Unchanged confidential fields at the same index are already ciphertext.
+    pub fn seal_changes(
+        &self,
+        entry: &mut Entry,
+        retained: &std::collections::HashSet<String>,
+    ) -> Result<()> {
         visit(entry, |id, field, value| {
+            if retained.contains(field) {
+                return Ok(());
+            }
             let aad = self.field_aad(id, field);
             let cipher = if field == "totp" {
                 crypto::seal_otp(self.daily, &aad, value.as_bytes())?

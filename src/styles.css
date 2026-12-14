@@ -441,3 +441,12 @@ button.star.marked { color: #c2830c }
   .exposure { font-size: 13px }
   .exposure button { padding: 0 8px }
 }
+
+.masked-input { -webkit-text-security:disc; min-height:44px; font-family:var(--mono) }
+.masked-input::placeholder { -webkit-text-security:none; font-family:inherit }
+.field-card { border:1px solid var(--line); padding:12px; border-radius:12px; gap:10px }
+.check-line { display:flex; align-items:center; gap:8px }
+.check-line input { width:17px; height:17px; accent-color:var(--accent) }
+.saved-key span,.warning { overflow-wrap:anywhere }
+.struck { text-decoration:line-through; color:var(--danger) }
+.field-body div { white-space:pre-wrap }

@@ -236,8 +236,8 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       {plain('phone', t.phone, account.phone)}
     </section>
     <LoginLinks account={account} accounts={accounts} visit={visit}/>
-    {account.sensitiveFields.length > 0 && <section className="group">
-      {account.sensitiveFields.map(([i,label]) => secret('field:'+i,label))}
+    {!!account.fields?.length && <section className="group">
+      {account.fields.map((f,i) => f.sensitive ? secret('field:'+i,f.label) : plain('plain:'+i,f.label,f.value))}
     </section>}
     {(account.keyLabels.length > 0 || account.hasTotp || account.backupCount > 0) &&
       <section><h3 className="group-title">{t.recovery}</h3>

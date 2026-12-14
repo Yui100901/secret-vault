@@ -3242,7 +3242,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "secret-vault"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "block2",
  "objc2-app-kit",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "vault-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",

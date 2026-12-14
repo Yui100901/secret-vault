@@ -1,4 +1,11 @@
 export const zhCN = {
+  customFields: '自定义字段',
+  fieldLabel: '字段名称', fieldValue: '字段值', confidential: '敏感字段',
+  addField: '添加自定义字段', removePending: '保存后移除以下内容',
+  removeSaved: (label:string) => '移除已保存的' + label,
+  undoRemove: (label:string) => '撤销移除' + label,
+  declassify: '保存后，此值在解锁时即可直接查看。保留原值也需验证主密码。',
+  replaceKeys: '填写新密钥会替换所有已有密钥。要逐条删除，请先移除新输入行。',
   // Common
   languageName: '简体中文',
   switchTo: '切换到简体中文',
@@ -248,7 +255,7 @@ export const zhCN = {
     MASTER_MISMATCH: '两次输入的主密码不一致。',
     SHORT_NEW_MASTER: '新主密码至少需要 8 个字符。',
     NEW_MASTER_MISMATCH: '两次输入的新主密码不一致。',
-    INCOMPLETE_KEY: '请为每个密钥填写名称和值。',
+    INCOMPLETE_KEY: '请为每个密钥和自定义字段填写名称和值。',
     PROVIDER_REQUIRED: '请填写登录提供方。',
     DUPLICATE_LOGIN: '登录方式重复，请检查提供方和关联账号。',
     CODES_REQUIRED: '请填写新备用码，或取消整组替换。',

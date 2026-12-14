@@ -50,6 +50,7 @@ try {
       hasTotp: true,
       hasSensitiveNote: true,
       keyLabels: ['应用密钥'],
+      fields: id===11?[{label:'颜色',value:'蓝',sensitive:false}]:[],
       backupCount: 2, loginLinks: id === 11 ? [{provider:'GitHub', accountId:'2'}] : [], sensitiveFields: [],
       updatedAt: '2026-12-13T00:00:00Z',
     }))
@@ -252,6 +253,31 @@ try {
   await page.evaluate(() => window.vaultTest.ttl = 0)
   for (const [width,height] of [[360,740],[1170,840]]) {
     await page.setViewportSize({width,height})
+    await page.getByText('蓝',{exact:true}).waitFor()
+    await btn('编辑').click()
+    const raw='  00042\n\n  abc  '
+    const password=page.locator('dialog textarea[name=password]')
+    await password.fill(raw)
+    assert.equal(await password.evaluate(n=>getComputedStyle(n).webkitTextSecurity),'disc')
+    await btn('移除已保存的应用密钥 1').click()
+    await btn('撤销移除应用密钥 1').click()
+    await btn('移除已保存的应用密钥 1').click()
+    await btn('移除已保存的密码').click()
+    assert(await password.isDisabled())
+    await btn('撤销移除密码').click()
+    await btn('添加自定义字段').click()
+    await page.locator('[name=fieldLabel1]').fill('secret')
+    await page.locator('[name=fieldValue1]').fill(raw)
+    await btn('保存账号').click()
+    await master.fill('fixture-only')
+    await btn('验证并保存').click()
+    await page.locator('dialog').waitFor({state:'detached'})
+    const edits=await page.evaluate(()=>window.vaultTest.saved)
+    assert.deepEqual(edits.removeKeys,[0])
+    assert.equal(edits.password,raw)
+    assert.equal(edits.fieldEdits[1].value,raw)
+    assert(edits.fieldEdits[1].sensitive)
+    console.log('PASS '+width+' explicit removal, masked multiline credentials and custom fields')
     await btn('编辑').click()
     await btn('管理备用码').click()
     await page.locator('[name=previewMaster]').fill('fixture-only')
