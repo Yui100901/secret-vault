@@ -410,6 +410,26 @@ fn remove_backup_rows_reseals_survivors_and_preserves_status() -> Result<()> {
         v.reveal(&id, "backupCodes", MASTER)?,
         "0012-0034\n0000-0002"
     );
+    let encrypted = v.export("encrypted", MASTER, Some("backup-password"), None)?;
+    for (n, bytes, password) in [
+        (1, serde_json::to_vec(&export).unwrap(), None),
+        (2, encrypted.to_vec(), Some("backup-password")),
+    ] {
+        let mut restored = Vault::open(&dir.path().join(format!("restore-{n}")))?;
+        restored.create(MASTER)?;
+        restored.import(&bytes, password)?;
+        let codes = restored.show(&id, "backupCodes", MASTER)?;
+        assert_eq!(
+            restored.visible_value(&id, "backup:1", &codes.token)?,
+            "0000-0002"
+        );
+        let json: Value =
+            serde_json::from_slice(&restored.export("json", MASTER, None, None)?).unwrap();
+        assert_eq!(
+            json["entries"][0]["backupCodes"],
+            original["entries"][0]["backupCodes"]
+        );
+    }
     for indices in [vec![2], vec![0, 0]] {
         draft.remove_backups = indices;
         assert_eq!(
@@ -434,6 +454,14 @@ fn remove_backup_rows_reseals_survivors_and_preserves_status() -> Result<()> {
     draft.backup_codes = vec!["0002".into()];
     v.save(draft, Some(&id), Some(MASTER))?;
     assert_eq!(v.reveal(&id, "backupCodes", MASTER)?, "0002");
+    let mut last = Draft::default();
+    last.remove_backups = vec![1];
+    // Reuse the original dummy record to test removing the last position.
+    let mut fresh = Vault::open(&dir.path().join("last"))?;
+    fresh.create(MASTER)?;
+    fresh.import(ALL, None)?;
+    fresh.save(last, Some(&id), Some(MASTER))?;
+    assert_eq!(fresh.reveal(&id, "backupCodes", MASTER)?, "0012-0034");
     assert_eq!(v.reveal(&id, "key:0", MASTER)?, "DEMO_KEY_NOT_REAL");
     Ok(())
 }
@@ -474,6 +502,21 @@ fn login_links_survive_full_restore_but_never_include_or_guess_providers() -> Re
         account_id: None,
     });
     v.save(site, Some(&site_id), None)?;
+    let mut renamed = account();
+    renamed.name = "GitHub (personal)".into();
+    renamed.keys.clear();
+    renamed.password.clear();
+    renamed.totp.clear();
+    renamed.backup_codes.clear();
+    renamed.sensitive_note.clear();
+    v.save(renamed, Some(&provider), None)?;
+    v.lock();
+    let state = v.unlock(MASTER)?;
+    assert_eq!(
+        state.entries[0].login_links[0].account_id.as_ref(),
+        Some(&provider)
+    );
+    assert_eq!(state.entries[1].name, "GitHub (personal)");
     let single = v.export("json", MASTER, None, Some(std::slice::from_ref(&site_id)))?;
     excludes(
         &single,

@@ -154,6 +154,9 @@ def verify_secrets():
         fill_and_submit('验证并查看', MASTER)
         nodes = wait_ui('隐藏' + title)
         assert any(expected in label(n) for n in nodes), 'Incorrect revealed fixture'
+        tap(available(nodes, '复制' + title))
+        nodes = wait_ui('隐藏' + title)
+        assert not available(nodes, '验证并复制')
         tap(available(nodes, '隐藏' + title))
         press('复制' + title)
         fill_and_submit('验证并复制', MASTER)

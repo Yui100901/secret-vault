@@ -159,6 +159,7 @@ def exercise():
 browser = home / 'browser'
 browser.write_text("""#!/bin/sh
 case "$1" in
+    https://browser.example.test/preflight) touch "$HOME/ready" ;;
     https://mail.example.test/) touch "$HOME/opened-1" ;;
     https://accounts.example.test/profile) touch "$HOME/opened-2" ;;
     *) exit 1 ;;
@@ -167,6 +168,31 @@ esac
 browser.chmod(0o700)
 environment = {**os.environ, 'TAURI_WEBVIEW_AUTOMATION': 'true', 'BROWSER': str(browser),
                'XDG_CURRENT_DESKTOP': 'X-Generic'}
+# xdg-open consults x-scheme-handler before the BROWSER fallback when a
+# display exists. Register our disposable handler in this profile only.
+apps = Path(os.environ['XDG_DATA_HOME']) / 'applications'
+apps.mkdir(mode=0o700, exist_ok=True)
+desktop = 'sv-browser-test.desktop'
+(apps / desktop).write_text(f'''[Desktop Entry]
+Type=Application
+Name=Fixture Browser
+Exec={browser} %u
+Terminal=false
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
+''')
+Path(os.environ['XDG_CONFIG_HOME'], 'mimeapps.list').write_text(
+    '[Default Applications]\n' +
+    ''.join(f'{mime}={desktop};\n' for mime in ('x-scheme-handler/https', 'x-scheme-handler/http', 'text/html')))
+if shutil.which('update-desktop-database'):
+    subprocess.run(['update-desktop-database', str(apps)], check=True)
+handler = subprocess.check_output(['xdg-mime', 'query', 'default', 'x-scheme-handler/https'],
+                                  env=environment, text=True).strip()
+if handler != desktop:
+    raise RuntimeError('HTTPS fixture handler not registered')
+subprocess.run(['/usr/bin/xdg-open', 'https://browser.example.test/preflight'],
+               env=environment, check=True, timeout=10)
+wait((home / 'ready').exists, 'HTTPS handler preflight')
+print('PASS isolated HTTPS handler preflight')
 if wayland:
     environment['GTK3_MODULES'] = str(home / 'chooser.so')
 with subprocess.Popen(['WebKitWebDriver', '--host=127.0.0.1', '--port=' + str(port)],
