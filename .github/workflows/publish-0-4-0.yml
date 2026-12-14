@@ -1,0 +1,120 @@
+name: Publish Secret Vault v0.4.0
+on:
+  push:
+    branches: ['release/v0.4.0']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-secret-vault-v0.4.0
+jobs:
+  publish:
+    if: github.repository == 'Yui100901/secret-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: 'a3ddeff6f6d0639aabd53408ffaf294a69f6b4ad'
+      TARGET: '5a5d8dd330c2037ffe250f2b36fcba9995453112'
+      TAG: 'v0.4.0'
+    steps:
+      - name: Check the exact tested packages and their source
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree() { gh api "repos/$GH_REPO/git/commits/$1" --jq .tree.sha; }
+          source_tree=$(tree "$SOURCE")
+          [[ "$source_tree" =~ ^[0-9a-f]{40}$ && "$source_tree" == "$(tree "$TARGET")" ]]
+          mkdir packages
+          while read -r artifact run checksum; do
+            gh api "repos/$GH_REPO/actions/runs/$run" \
+              | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$artifact.zip"
+            echo "$checksum  $artifact.zip" | sha256sum --check -
+            unzip -qn "$artifact.zip" -d packages
+          done <<'BUILDS'
+          16735833946 49256581955 85cfbb1c0c5b50afbf1409fc0ecc4207487aa1a37c009d09b54756ea0ef154bc
+          16736786877 49256582021 ea9e4a151870b92ecdb1f0fad45cfaf93ce26796a5daec78928ccfecbb7aa73b
+          16736029946 49256582088 a761cb8619ebf61a04c7b0ad87c296505be438911066b11be075f0b17e743956
+          16736980667 49256582078 f4e4a5fba77ea87f5e46e52e518b4aafd6f5c5902f59eda60b2a493045d30396
+          BUILDS
+          (cd packages && sha256sum --check ./*.sha256 && sha256sum Secret-Vault-0.4.0-android-arm64-v8a-test.apk Secret-Vault-0.4.0-linux-amd64.deb Secret-Vault-0.4.0-macos-arm64.app.zip Secret-Vault-0.4.0-macos-arm64.dmg Secret-Vault-0.4.0-windows-x64-setup.exe > SHA256SUMS && cat SHA256SUMS)
+          cat > notes.md <<'NOTES'
+          Secret Vault 是离线个人密码本。v0.4.0 更新了敏感操作版本校验。
+
+          **Android 升级前请先备份。** 本版使用独立的临时测试签名，不能覆盖安装旧包。卸载会删除本机密码本。先将加密的 `.pvault` 文件导出到应用外，在另一台设备确认能恢复，再卸载旧包。
+
+          **Before upgrading on Android**, export an encrypted `.pvault` outside the app and verify that you can restore it on another device. Each test APK uses a different signing key. You must uninstall the previous build, which deletes the local vault.
+
+          ## 下载 / Downloads
+
+          | 平台 / Platform | 系统要求 / Requirements | 下载 / Download |
+          | --- | --- | --- |
+          | Windows | Windows 10 22H2 / 11 x64 | [EXE 安装程序](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/Secret-Vault-0.4.0-windows-x64-setup.exe) |
+          | Android | Android 7.0+ ARM64 | [APK 测试包 / Test build](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/Secret-Vault-0.4.0-android-arm64-v8a-test.apk) |
+          | Linux | Ubuntu 24.04 amd64 | [DEB 安装包](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/Secret-Vault-0.4.0-linux-amd64.deb) |
+          | macOS | macOS 12+ Apple Silicon | [DMG 安装镜像](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/Secret-Vault-0.4.0-macos-arm64.dmg) · [APP.ZIP](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/Secret-Vault-0.4.0-macos-arm64.app.zip) |
+
+          下载后请核对 [SHA256SUMS](https://github.com/Yui100901/secret-vault/releases/download/v0.4.0/SHA256SUMS) 中对应文件的校验值。Verify your download against the SHA-256 list before installing.
+
+          ## 更新内容
+
+          - 保存、删除、改密及导出会核对打开窗口时的密码本版本和操作范围，避免备用码序号或账号变化后误操作。
+          - 检测到另一实例已写入时，先锁定并重新解锁，再核对内容并提交。
+
+          ## What's new
+
+          - Edits, removals, password changes and exports check the reviewed vault version and selected scope. If another instance has changed the vault, lock and unlock it before reviewing again.
+
+          ## 安装与验证范围 / Installation and testing
+
+          **尚未完成独立安全审计。** 建议先用虚构账号试用，保留原有密码库和恢复方式。**No independent security audit yet.** Try sample accounts first and keep a verified backup.
+
+          - Windows 和 Linux 安装包未签名。Windows 缺少 WebView2 时首次安装需要联网。Windows and Linux packages are unsigned. Windows needs internet access to install WebView2 if missing.
+          - Android 已通过 Android 15 模拟器测试，ARM64 真机验收仍在 [#3](https://github.com/Yui100901/secret-vault/issues/3) 跟踪。Android 15 emulator tests passed. Physical ARM64 testing is pending.
+          - macOS 使用临时签名，未经 Apple 公证。系统可能阻止首次启动，Finder 首次打开和锁屏等场景见 [#5](https://github.com/Yui100901/secret-vault/issues/5)。The Mac app is ad hoc signed and not notarized. macOS may block first launch. Finder and lock-screen checks are pending.
+
+          [本次变更 / Changes](https://github.com/Yui100901/secret-vault/compare/v0.3.0...v0.4.0) · [构建与测试 / Checks](https://github.com/Yui100901/secret-vault/pull/74/checks) · [安全说明 / Security](https://github.com/Yui100901/secret-vault/blob/v0.4.0/SECURITY.md)
+          NOTES
+      - name: Stage five packages and checksums, verify each upload, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" \
+            | jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)' >/dev/null
+          gh api "repos/$GH_REPO/releases" --paginate --slurp \
+            | jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          cd packages
+          mapfile -t files < <(awk '{print $2}' SHA256SUMS)
+          files+=(SHA256SUMS)
+          gh release create "$TAG" --draft --target "$TARGET" \
+            --title "Secret Vault $TAG" --notes-file ../notes.md "${files[@]}"
+          id=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id")
+          [[ $id =~ ^[0-9]+$ ]]
+          endpoint="repos/$GH_REPO/releases/$id"
+          gh api "$endpoint" > ../draft.json
+          jq -e --arg sha "$TARGET" --arg tag "$TAG" \
+            '.draft and (.prerelease == false) and .target_commitish == $sha and .tag_name == $tag and (.assets | length == 6)' ../draft.json
+          for file in "${files[@]}"; do
+            asset=$(jq -r --arg file "$file" '.assets[] | select(.name == $file and .state == "uploaded") | .id' ../draft.json)
+            [[ $asset =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/releases/assets/$asset" -H 'Accept: application/octet-stream' > ../download
+            cmp "$file" ../download
+            echo "Verified $file"
+          done
+          gh api -X PATCH "$endpoint" -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg sha "$TARGET" '.object.sha == $sha'
+          gh api "repos/$GH_REPO/releases/tags/$TAG" > ../release.json
+          jq -e --arg tag "$TAG" --argjson id "$id" '
+            .id == $id and .tag_name == $tag and (.draft == false) and (.prerelease == false) and
+            (.assets | length == 6) and all(.assets[]; .state == "uploaded")
+          ' ../release.json
+          jq -r '.assets[] | [.name, .size, .digest, .browser_download_url] | @tsv' ../release.json
+          for file in "${files[@]}"; do
+            url=$(jq -r --arg file "$file" '.assets[] | select(.name == $file) | .browser_download_url' ../release.json)
+            [[ "$url" == "https://github.com/$GH_REPO/releases/download/$TAG/$file" ]]
+            curl -fsSL --retry 5 --retry-all-errors --max-time 90 "$url" -o ../download
+            cmp "$file" ../download
+            echo "Public download verified: $file"
+          done
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --argjson id "$id" '.id == $id'
