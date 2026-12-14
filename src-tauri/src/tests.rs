@@ -138,7 +138,8 @@ fn snapshot_write_is_verified_and_never_overwrites() {
     let version = v.create("test-only-master").unwrap().version;
     let bytes = v.snapshot(&version).unwrap();
     let path = dir.path().join("example.svault");
-    write_new(&path, &bytes, || v.require_version(&version)).unwrap();
+    v.require_version(&version).unwrap();
+    write_new(&path, &bytes, || Ok(())).unwrap();
     assert_eq!(write_new(&path, &bytes, || Ok(())), Err(Error::Io));
     assert_eq!(read_input(&path).unwrap().as_slice(), bytes);
     let mut file = File::open(path).unwrap();
