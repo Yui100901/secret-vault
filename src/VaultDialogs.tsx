@@ -3,6 +3,9 @@ import { ArrowDownToLine, ArrowUpFromLine, FileLock2, Plus, X } from 'lucide-rea
 import { api, type Account, type Draft, type Format, type State } from './api'
 import { accountName, MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 
+import { LoginEditor, identity } from './LoginLinks'
+import { useDisclosure } from './useDisclosure'
+
 type BaseProps = {
   cancel: () => void
   commit: (state: State, message: string, select?: string) => void
@@ -50,6 +53,7 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
   })).filter(k => k.label || k.value)
   if (keys.some(k => !k.label || !k.value)) throw new Error('请为每个密钥填写名称和值。')
   return {
+    loginLinks: [], removeBackups: [],
     name: get('name').trim(),
     aliases: lines(get('aliases')),
     urls: lines(get('urls')),
@@ -65,14 +69,27 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
   }
 }
 
-export function EditAccount({ account, cancel, commit }: BaseProps & { account?: Account }) {
+export function EditAccount({ account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
+  const [links, setLinks] = useState(account?.loginLinks ?? [])
+  const [removed, setRemoved] = useState<number[]>([])
+  const [replace, setReplace] = useState(!account?.backupCount)
+  const [manage, setManage] = useState(false)
+  const preview = useDisclosure()
+  const count = account?.backupCount ?? 0
+  const clearing = count > 0 && removed.length === count
+  async function showCodes(form:HTMLFormElement) {
+    if (!account) return
+    const request = preview.generation.current
+    const result = await api.reveal(account.id,'backupCodes',takeValue(form,'previewMaster'))
+    preview.show('backupCodes',result,request)
+  }
   const { busy, error, run } = useAction()
   const next = useRef(0)
   const [keys, setKeys] = useState<number[]>([])
   const [confirm, setConfirm] = useState(false)
   const edit = !!account
   const changes = (draft: Draft) => !!account && !!(
-    (account.hasPassword && draft.password) || (account.hasTotp && draft.totp) ||
+    draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && draft.totp) ||
     (account.hasSensitiveNote && draft.sensitiveNote) || (account.backupCount && draft.backupCodes.length) ||
     (account.keyLabels.length && draft.keys.length)
   )
@@ -84,6 +101,17 @@ export function EditAccount({ account, cancel, commit }: BaseProps & { account?:
         void run(async () => {
           const master = takeValue(form, 'master')
           const draft = makeDraft(form, keys)
+          draft.loginLinks = links.map(l => ({...l, provider:l.provider.trim()}))
+          const seen = new Set<string>()
+          for (const link of draft.loginLinks) {
+            if (!link.provider) throw new Error('请填写登录提供方。')
+            const key = JSON.stringify([link.provider.toLowerCase(), link.accountId])
+            if (seen.has(key)) throw new Error('登录方式重复，请检查提供方和关联账号。')
+            seen.add(key)
+          }
+          if (replace && count && !draft.backupCodes.length) throw new Error('请填写新备用码，或取消整组替换。')
+          draft.removeBackups = removed
+          preview.clear()
           if (changes(draft) && !master) {
             setConfirm(true)
             window.requestAnimationFrame(() => form.querySelector<HTMLInputElement>('[name=master]')?.focus())
@@ -107,6 +135,7 @@ export function EditAccount({ account, cancel, commit }: BaseProps & { account?:
         <label>网址<textarea name="urls" rows={2} placeholder="每行一个网址" defaultValue={account?.urls.join('\n')} /></label>
         <label>别名<textarea name="aliases" rows={2} placeholder="每行一个别名" defaultValue={account?.aliases.join('\n')} /></label>
       </div>
+      <LoginEditor links={links} accounts={accounts.filter(a => a.id !== account?.id)} change={setLinks}/>
       <label>普通备注<textarea name="note" rows={2} placeholder="解锁后可直接查看" defaultValue={account?.note} /></label>
       <hr />
       <div>
@@ -132,11 +161,51 @@ export function EditAccount({ account, cancel, commit }: BaseProps & { account?:
         <input type="password" name="totp" data-sensitive="" autoComplete="off"
           placeholder={account?.hasTotp ? '已设置，留空保留' : 'Base32 密钥或 otpauth:// 链接'} />
       </label>
-      <label>备用码<textarea name="backupCodes" data-sensitive="" rows={2}
-        placeholder={account?.backupCount ? '现有 ' + account.backupCount + ' 个，留空保留。每行一个新备用码' : '每行一个备用码'} /></label>
+      {count > 0 && <section className="stack backup-editor">
+        <div className="row between">
+          <h3>备用码 · {count} 个</h3>
+          <button type="button" onClick={() => {
+            preview.clear(); setRemoved([]); setManage(false); setReplace(!replace)
+          }}>{replace ? '取消整组替换' : '整组替换'}</button>
+        </div>
+        {replace ? <p className="warning">保存后将覆盖全部旧备用码。</p> : <>
+          <button type="button" onClick={() => {preview.clear(); setManage(!manage)}}>
+            {manage ? '收起备用码' : '管理备用码'}{removed.length ? ' · 待删除 ' + removed.length + ' 个' : ''}
+          </button>
+          {manage && <>
+            {preview.view ? <button type="button" onClick={preview.clear}>隐藏备用码 · {preview.seconds} 秒</button>
+              : <div className="row">
+                <input name="previewMaster" type="password" data-sensitive="" autoComplete="off" aria-label="查看备用码的主密码"
+                  placeholder="输入主密码查看原文" onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const form = e.currentTarget.form!
+                      void run(() => showCodes(form))
+                    }
+                  }}/>
+                <button type="button" disabled={busy} onClick={e => {
+                  const form = e.currentTarget.form!
+                  void run(() => showCodes(form))
+                }}>查看备用码</button>
+              </div>}
+            <ol className="backup-list">
+              {Array.from({length:count},(_,i) => <li key={i} className={removed.includes(i) ? 'pending-delete' : ''}>
+                <small>{i+1}</small>
+                {preview.view ? <span className="revealed" data-secret-output={'backup:'+i}/> : <span className="mask">••••••••</span>}
+                <button type="button" aria-label={(removed.includes(i) ? '撤销删除' : '删除')+'第 '+(i+1)+' 条备用码'}
+                  onClick={() => setRemoved(r => r.includes(i) ? r.filter(n => n !== i) : [...r,i])}>
+                  {removed.includes(i) ? '撤销' : '删除'}</button>
+              </li>)}
+            </ol>
+          </>}
+          {clearing && <p className="warning">保存后将清空全部备用码。可撤销删除或取消编辑。</p>}
+        </>}
+      </section>}
+      {replace && <label>{count ? '新备用码' : '备用码'}<textarea name="backupCodes" data-sensitive="" rows={2}
+        placeholder="每行一个备用码" /></label>}
       <label>敏感备注<textarea name="sensitiveNote" data-sensitive="" rows={2}
         placeholder={account?.hasSensitiveNote ? '已有敏感备注，留空保留' : '例如恢复问题的答案'} /></label>
-      {confirm && <div className="stack callout"><p>正在替换已有敏感内容，请验证主密码。</p><MasterInput /></div>}
+      {confirm && <div className="stack callout"><p>{clearing ? '确认清空全部备用码，请验证主密码。' : '正在修改敏感内容，请验证主密码。'}</p><MasterInput /></div>}
       <Notice message={error} />
       <div className="actions">
         <button type="button" onClick={cancel} disabled={busy}>取消</button>
@@ -146,7 +215,8 @@ export function EditAccount({ account, cancel, commit }: BaseProps & { account?:
   </Modal>
 }
 
-export function RemoveAccount({ account, cancel, commit }: BaseProps & { account: Account }) {
+export function RemoveAccount({ account, accounts, cancel, commit }: BaseProps & { account: Account; accounts: Account[] }) {
+  const affected = accounts.filter(a => a.loginLinks.some(l => l.accountId === account.id))
   const { busy, error, run } = useAction()
   return <Modal title="删除账号" busy={busy} onClose={cancel}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
@@ -154,6 +224,7 @@ export function RemoveAccount({ account, cancel, commit }: BaseProps & { account
       const master = takeValue(e.currentTarget, 'master')
       void run(async () => commit(await api.remove(account.id, master), '已删除账号'))
     }}>
+      {!!affected.length && <p className="warning">以下账号将保留并显示「待关联」，不会撤销网站授权。{affected.map(identity).join('、')}</p>}
       <p>删除「{accountName(account)}」及其密码、密钥、备用码和备注？此操作无法撤销。</p>
       <MasterInput initial />
       <Notice message={error} />

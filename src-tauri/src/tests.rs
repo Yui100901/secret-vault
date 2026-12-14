@@ -35,6 +35,18 @@ fn request_and_response_contract() {
     )
     .is_ok());
     assert!(serde_json::from_value::<Request>(json!({"op":"copyTotp","id":"test"})).is_ok());
+    assert!(matches!(
+        serde_json::from_value::<Request>(json!({"op":"openWebsite","id":"test","position":1})),
+        Ok(Request::OpenWebsite { position: 1, .. })
+    ));
+    for request in [
+        json!({"op":"openWebsite","id":"test","position":0,"url":"https://example.test"}),
+        json!({"op":"openWebsite","id":"test","position":-1}),
+        json!({"op":"copyVisible","id":"test","field":"password","visible":true}),
+        json!({"op":"copyVisible","id":"test","field":"password","token":"bad","expiresAt":100}),
+    ] {
+        assert!(serde_json::from_value::<Request>(request).is_err());
+    }
 }
 
 #[test]
@@ -68,6 +80,8 @@ fn queued_work_does_not_survive_lock() {
             generation: 0,
         }),
         epoch: AtomicU64::new(0),
+        view_epoch: AtomicU64::new(1),
+        issued: AtomicU64::new(0),
         clipboard: Mutex::new(None),
         closing: AtomicBool::new(false),
     };

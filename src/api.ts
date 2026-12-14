@@ -4,7 +4,11 @@ export type Mode = 'manual' | 'nameAsc' | 'updatedDesc'
 export type View = 'all' | 'favorites'
 export type Format = 'encrypted' | 'json' | 'csv'
 export type Status = 'empty' | 'locked' | 'open'
+export interface LoginLink { provider: string; accountId: string | null }
+export interface Grant { token: string; expiresAt: number; values: [string,string][] }
 export interface Draft {
+  loginLinks: LoginLink[]
+  removeBackups: number[]
   name: string
   aliases: string[]
   urls: string[]
@@ -18,13 +22,14 @@ export interface Draft {
   backupCodes: string[]
   sensitiveNote: string
 }
-export interface Account extends Omit<Draft,'password'|'keys'|'totp'|'backupCodes'|'sensitiveNote'> {
+export interface Account extends Omit<Draft,'removeBackups'|'password'|'keys'|'totp'|'backupCodes'|'sensitiveNote'> {
   id: string
   hasPassword: boolean
   hasTotp: boolean
   hasSensitiveNote: boolean
   keyLabels: string[]
   backupCount: number
+  sensitiveFields: [number,string][]
   updatedAt: string
 }
 export interface Layout { allIds: string[]; favoriteIds: string[]; allMode: Mode; favoritesMode: Mode }
@@ -32,6 +37,8 @@ export interface State { entries: Account[]; layout: Layout }
 const errors: Record<string,string> = {
   AUTH: '密码不正确或加密数据已损坏。',
   INVALID: '输入无效。请检查字段、网址、密钥格式和文件内容。',
+  BROWSER: '无法打开网址，请检查系统默认浏览器。',
+  EXPIRED: '查看权限已失效，请重新验证。',
   LOCKED: '密码本已锁定，请重新解锁。',
   CRYPTO: '加密操作失败。',
   CORRUPT: '数据校验失败。请保留原文件并检查备份。',
@@ -62,7 +69,10 @@ export const api = {
   favorite: (id:string, enabled:boolean) => call<State>('favorite',{ id, enabled }),
   order: (view:View, ids:string[]) => call<State>('order',{ view, ids }),
   sort: (view:View, mode:Mode) => call<State>('sort',{ view, mode }),
-  reveal: (id:string, field:string, master:string) => call<string>('reveal',{ id, field, master }),
+  reveal: (id:string, field:string, master:string) => call<Grant>('reveal',{ id, field, master }),
+  conceal: () => call<void>('conceal'),
+  copyVisible: (id:string, field:string, token:string) => call<void>('copyVisible',{ id, field, token }),
+  openWebsite: (id:string, position:number) => call<void>('openWebsite',{ id, position }),
   copy: (id:string, field:string, master:string) => call<void>('copy',{ id, field, master }),
   totp: (id:string) => call<{ code:string; expiresAt:number }>('totp',{ id }),
   copyTotp: (id:string) => call<void>('copyTotp',{ id }),

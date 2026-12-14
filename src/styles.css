@@ -350,3 +350,32 @@ button.star.marked { color: #c2830c }
   .welcome .brand { margin-bottom: 12px }
   .welcome form { margin-top: 12px }
 }
+
+.secret-block + .secret-block, .entry-field + .secret-block, .secret-block + .entry-field,
+.note + .secret-block { border-top: 1px solid #eef0f5 }
+.inline-link {
+  color: var(--accent); text-align: left; justify-content: flex-start; border: 0;
+  font: inherit; background: transparent; padding: 0; min-height: 32px; white-space: normal;
+  max-width: 100%; overflow-wrap: anywhere
+}
+.inline-link:hover { text-decoration: underline }
+.inline-link svg, .relations svg { flex-shrink: 0 }
+.relations .entry-field { gap: 12px; color: var(--accent) }
+.login-editor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; align-items: end }
+.login-editor select, .login-editor label { min-width: 0; width: 100% }
+.exposure { background: var(--soft); padding: 10px 12px; border-radius: 12px; color: var(--accent);
+  font-variant-numeric: tabular-nums; font-size: 14px; position: sticky; top: 6px; z-index: 1 }
+.backup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; min-width: 0 }
+.backup-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: var(--wash) }
+.backup-list li:last-child { margin-bottom: 12px }
+.backup-list li span { flex: 1; min-width: 0 }
+.pending-delete span { text-decoration: line-through; color: var(--danger) }
+.backup-editor { gap: 10px }
+.detail-head { flex-wrap: wrap }
+@media (max-width: 540px) {
+  .login-editor { grid-template-columns: minmax(0, 1fr) auto }
+  .login-editor label:nth-child(2) { grid-column: 1; grid-row: 2 }
+  .login-editor button { grid-row: 1; grid-column: 2 }
+  .exposure { font-size: 13px }
+  .exposure button { padding: 0 8px }
+}

@@ -31,7 +31,29 @@ pub(super) fn init() -> TauriPlugin<Wry> {
         .build()
 }
 
-// JNI exports match MainActivity's two no-argument instance methods. The Android
+pub(super) fn open_browser(app: &AppHandle, url: &str) -> Result<()> {
+    #[derive(Serialize)]
+    struct Website<'a> {
+        url: &'a str,
+    }
+    #[derive(Deserialize)]
+    struct Opened {
+        opened: bool,
+    }
+    let window = app.get_webview_window("main").ok_or(Error::Locked)?;
+    let result = app
+        .state::<Documents>()
+        .0
+        .run_mobile_plugin_with_webview::<Opened>(window.as_ref(), "openBrowser", Website { url })
+        .map_err(|_| Error::Browser)?;
+    if result.opened {
+        Ok(())
+    } else {
+        Err(Error::Browser)
+    }
+}
+
+// JNI exports match MainActivity's no-argument instance methods. The Android
 // main thread must not wait for file I/O, password verification or the clipboard.
 #[no_mangle]
 pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeLock(

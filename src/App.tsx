@@ -198,6 +198,13 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     }
   }, [busy, compact, details, lock, query])
 
+  function visit(id:string) {
+    setView('all')
+    setQuery('')
+    setSelected(id)
+    setDetails(true)
+    document.querySelector('.detail-pane')?.scrollTo(0,0)
+  }
   function commit(next: State, text: string, id?: string) {
     setState(next)
     setPanel(undefined)
@@ -315,7 +322,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
         <footer className="side-note"><ShieldCheck size={15} />本机加密 · 闲置 5 分钟后锁定</footer>
       </section>
       {showDetails && <section className="detail-pane" aria-label="账号详情">
-        {account ? !panel && <AccountDetails account={account} key={account.id + ':' + account.updatedAt}
+        {account ? !panel && <AccountDetails account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
           favorite={favoriteIds.has(account.id)} onFavorite={() => toggle(account)} onBack={() => setDetails(false)}
           edit={() => setPanel('edit')} remove={() => setPanel('remove')} exportOne={() => setPanel('exportOne')}
           notify={notify} disabled={busy} /> :
@@ -329,8 +336,8 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     </main>
     {message && <div className="toast" role="status"><CheckCircle2 size={16}/>{message}</div>}
     {panel === 'master' && <ChangeMaster cancel={close} lock={lock} />}
-    {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} account={panel === 'edit' ? account : undefined} />}
-    {panel === 'remove' && account && <RemoveAccount {...dialogs} account={account} />}
+    {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} accounts={state.entries} account={panel === 'edit' ? account : undefined} />}
+    {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
     {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs}
       exporting={panel !== 'import'} account={panel === 'exportOne' ? account : undefined}
       done={text => { close(); notify(text) }} picking={value => {

@@ -220,14 +220,23 @@ fn update(db: &Connection, old: &Snapshot, new: &Snapshot) -> Result<()> {
         return Err(Error::Invalid);
     }
 
-    // A command may edit/delete one existing item or import new items in bulk.
+    // Removing one provider also detaches its dependents in this transaction.
+    // Ordinary edits still touch only one entry. Imports only insert new rows.
+    let removed = old
+        .entries
+        .keys()
+        .filter(|id| !new.entries.contains_key(*id))
+        .count();
+    if removed > 1 {
+        return Err(Error::Invalid);
+    }
     let mut edited = false;
     for (id, previous) in &old.entries {
         let next = new.entries.get(id);
         if next == Some(previous) {
             continue;
         }
-        if edited {
+        if edited && removed == 0 {
             return Err(Error::Invalid);
         }
         edited = true;
@@ -327,6 +336,14 @@ mod tests {
         assert_eq!(store.commit(Some(&batch), &edited), Err(Error::Invalid));
         edited.entries.insert([1; 16], row(2, 9));
         store.commit(Some(&batch), &edited)?;
+        let mut multiple = edited.clone();
+        multiple.entries.insert([1; 16], row(3, 11));
+        multiple.entries.insert([2; 16], row(2, 12));
+        assert_eq!(store.commit(Some(&edited), &multiple), Err(Error::Invalid));
+        multiple.entries.clear();
+        multiple.layout = row(3, 13);
+        assert_eq!(store.commit(Some(&edited), &multiple), Err(Error::Invalid));
+        assert!(store.load()?.as_ref() == Some(&edited));
         let mut deleted = edited.clone();
         deleted.entries.remove(&[2; 16]);
         deleted.layout = row(3, 10);

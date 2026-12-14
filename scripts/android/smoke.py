@@ -154,12 +154,27 @@ def verify_secrets():
         fill_and_submit('验证并查看', MASTER)
         nodes = wait_ui('隐藏' + title)
         assert any(expected in label(n) for n in nodes), 'Incorrect revealed fixture'
+        tap(available(nodes, '复制' + title))
+        nodes = wait_ui('隐藏' + title)
+        assert not available(nodes, '验证并复制')
         tap(available(nodes, '隐藏' + title))
         press('复制' + title)
         fill_and_submit('验证并复制', MASTER)
         wait_ui('查看' + title)
     print('PASS Android key, TOTP seed and backup code reauthentication')
+    press('显示全部')
+    fill_and_submit('验证并查看', MASTER)
+    nodes = wait_ui('立即隐藏')
+    assert any('DEMO_KEY_NOT_REAL' in label(n) for n in nodes)
+    tap(available(nodes, '复制密码'))
+    nodes = wait_ui('立即隐藏')
+    assert not available(nodes, '验证并复制')
+    tap(available(nodes, '立即隐藏'))
+    press('查看密码')
+    wait_ui('验证并查看')
+    press('取消')
     press('返回列表')
+    print('PASS account reveal, direct copy, hide and reauthentication')
 
 
 def select_json():
