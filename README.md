@@ -4,6 +4,8 @@
 
 **[v0.1.0-alpha.2 预发布版](https://github.com/Yui100901/secret-vault/releases/tag/v0.1.0-alpha.2)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
+**English interface (development build)** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device. The published alpha.2 build does not include this feature.
+
 [安装与平台支持](#安装与平台支持) · [导入与迁移](#导入与迁移) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
 ![Secret Vault 账号列表、收藏与动态验证码界面，使用虚构数据](docs/desktop.png)
@@ -43,6 +45,12 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 密码本和程序分开存放。数据库路径为 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。同一 Windows 用户运行开发版与安装版时会访问同一密码本，请勿同时打开两个版本。
 
 ## 日常使用
+
+### 界面语言
+
+开发版默认使用简体中文。在创建或解锁页点「English」切换到英文，点「简体中文」切回来。进入密码本后也可在顶部工具栏切换，窄屏下只显示语言图标。切换立即生效，保留当前账号和搜索内容。语言资源可离线使用，偏好只记录在本机，不随密码库迁移。若系统禁用本地偏好存储，选择仅在当前会话内生效。
+
+### 创建与解锁
 
 首次打开时输入两遍主密码建立本机密码本。以后每次进入只需解锁一次。建议使用足够长、独立的口令，并在安全的地方保管恢复资料。忘记主密码后，本地没有找回入口。
 
@@ -99,7 +107,9 @@ pnpm run build:desktop:debug
 
 核心逻辑在 `crates/vault-core`，原生窗口、文件和剪贴板适配在 `src-tauri`，界面在 `src`。仓库的测试样本和上图均使用虚构数据。
 
-`pnpm run test:ui` 使用本机 Chrome 测试窄屏、返回键、快捷键和锁定时序，也可以设置 `SV_CHROME` 指向 Chromium。此测试模拟原生调用。各平台安装测试使用单独的临时环境。跨平台迁移工作流只传递由公开测试样本生成的加密文件，在 Linux、macOS 和返回的 Linux 环境中分别建库，核对完整字段、收藏与排序。
+`pnpm run test:ui` 使用本机 Chrome 测试中英文切换、偏好持久化、窄屏、返回键、快捷键和锁定时序，也可以设置 `SV_CHROME` 指向 Chromium。此测试模拟原生调用。各平台安装测试使用单独的临时环境。跨平台迁移工作流只传递由公开测试样本生成的加密文件，在 Linux、macOS 和返回的 Linux 环境中分别建库，核对完整字段、收藏与排序。
+
+界面文案集中在 [简体中文](src/i18n/zh-CN.ts) 和 [English](src/i18n/en.ts)。添加文案时同步更新两份资源，运行 `pnpm check` 检查翻译键与参数类型。账号名称、备注等用户数据保留原文。
 
 ### 构建 Windows 安装包
 

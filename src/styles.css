@@ -95,7 +95,8 @@ hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 1px 0 }
   box-shadow: 0 18px 65px #2932730d;
   width: min(100%, 426px);
 }
-.welcome .brand { margin-bottom: 28px }
+.welcome-brand { margin-bottom: 28px; flex-wrap: wrap }
+.welcome .language-switch { padding: 0 3px; color: var(--accent) }
 .welcome h1 { margin-bottom: 7px }
 .welcome form { margin-top: 24px }
 .welcome .primary { min-height: 46px }
@@ -313,7 +314,7 @@ button.star.marked { color: #c2830c }
   .otp-line strong { font-size: 22px }
   .side-note { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)) }
 }
-@media (max-width: 650px) {
+@media (max-width: 850px) {
   .toolbar .brand { gap: 7px }
   .toolbar .brand strong { font-size: 17px }
   .toolbar .mark { width: 34px; height: 34px }
@@ -331,11 +332,15 @@ button.star.marked { color: #c2830c }
 @media (max-width: 375px) {
   .toolbar { padding-inline: 9px }
   .toolbar .row { gap: 0 }
-  .toolbar .brand strong { font-size: 15px }
   .toolbar button { width: 42px }
 }
-@media (max-width: 345px) {
+@media (max-width: 425px) {
   .toolbar .brand strong { display: none }
+}
+@media (max-width: 345px) {
+  .welcome .brand { font-size: 16px; gap: 6px }
+  .welcome .brand strong { font-size: inherit }
+  .welcome .mark { width: 32px; height: 32px }
   .list-head { padding-inline: 11px }
   .list-controls { gap: 4px }
   .list-controls nav button { padding-inline: 5px }
@@ -380,7 +385,7 @@ button.star.marked { color: #c2830c }
 .login-editor .remove-login { margin-top: 31px }
 .login-editor .remove-login:hover { color: var(--danger); background: #fff0ef }
 .account-picker { min-width: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) }
-.picker-heading { display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: #434b5b }
+.picker-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 14px; color: #434b5b }
 .picker-heading small { font-size: 12px; margin-left: 3px }
 .picker-heading .unlink { color: var(--accent); border: 0; min-height: 0; padding: 0 3px; font-size: 13px }
 .account-picker .search input { background: white; border-color: #d9dce5 }
@@ -423,7 +428,11 @@ button.star.marked { color: #c2830c }
 .backup-list li:last-child { margin-bottom: 12px }
 .backup-list li span { flex: 1; min-width: 0 }
 .pending-delete span { text-decoration: line-through; color: var(--danger) }
-.backup-editor { gap: 10px }
+.backup-editor { gap: 10px; min-width: 0 }
+.backup-editor > button { white-space: normal }
+.backup-editor .row, .login-title { flex-wrap: wrap }
+.backup-editor .row input { flex: 1 1 145px }
+.backup-editor .row input + button { flex: auto }
 .detail-head { flex-wrap: wrap }
 @media (max-width: 540px) {
   .login-editor { grid-template-columns: minmax(0, 1fr) auto }

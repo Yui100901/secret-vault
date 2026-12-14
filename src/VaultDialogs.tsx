@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, FileLock2, Plus, X } from 'lucide-react'
-import { api, type Account, type Draft, type Format, type State } from './api'
+import { api, VaultError, type Account, type Draft, type Format, type State } from './api'
+import { useLanguage } from './i18n'
 import { accountName, MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 
 import { LoginEditor, identity } from './LoginLinks'
@@ -12,8 +13,9 @@ type BaseProps = {
 }
 
 export function ChangeMaster({ cancel, lock }: { cancel: () => void; lock: () => void }) {
+  const { t } = useLanguage()
   const { busy, error, run } = useAction()
-  return <Modal title="修改主密码" onClose={cancel} busy={busy}>
+  return <Modal title={t.changeMaster} onClose={cancel} busy={busy}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
@@ -21,20 +23,20 @@ export function ChangeMaster({ cancel, lock }: { cancel: () => void; lock: () =>
       const password = takeValue(form, 'password')
       const repeat = takeValue(form, 'repeat')
       void run(async () => {
-        if (Array.from(password).length < 8) throw new Error('新主密码至少需要 8 个字符。')
-        if (password !== repeat) throw new Error('两次输入的新主密码不一致。')
+        if (Array.from(password).length < 8) throw new VaultError('SHORT_NEW_MASTER')
+        if (password !== repeat) throw new VaultError('NEW_MASTER_MISMATCH')
         await api.changeMaster(master, password)
         lock()
       })
     }}>
-      <p className="muted">修改后将自动锁定，请用新主密码重新解锁。之前导出的迁移文件不受影响。</p>
-      <MasterInput initial label="当前主密码" />
-      <MasterInput first name="password" label="新主密码" />
-      <MasterInput first name="repeat" label="确认新主密码" />
-      <Notice message={error} />
+      <p className="muted">{t.changeHelp}</p>
+      <MasterInput initial label={t.currentMaster} />
+      <MasterInput first name="password" label={t.newMaster} />
+      <MasterInput first name="repeat" label={t.confirmNewMaster} />
+      <Notice code={error} />
       <div className="actions">
-        <button type="button" onClick={cancel} disabled={busy}>取消</button>
-        <button className="primary" disabled={busy}>{busy ? '修改中…' : '修改并锁定'}</button>
+        <button type="button" onClick={cancel} disabled={busy}>{t.cancel}</button>
+        <button className="primary" disabled={busy}>{busy ? t.changing : t.changeLock}</button>
       </div>
     </form>
   </Modal>
@@ -51,7 +53,7 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
     label: get('keyLabel' + id).trim(),
     value: get('keyValue' + id),
   })).filter(k => k.label || k.value)
-  if (keys.some(k => !k.label || !k.value)) throw new Error('请为每个密钥填写名称和值。')
+  if (keys.some(k => !k.label || !k.value)) throw new VaultError('INCOMPLETE_KEY')
   return {
     loginLinks: [], removeBackups: [],
     name: get('name').trim(),
@@ -70,6 +72,7 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
 }
 
 export function EditAccount({ account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
+  const { t } = useLanguage()
   const [links, setLinks] = useState(account?.loginLinks ?? [])
   const [removed, setRemoved] = useState<number[]>([])
   const [replace, setReplace] = useState(!account?.backupCount)
@@ -93,7 +96,7 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
     (account.hasSensitiveNote && draft.sensitiveNote) || (account.backupCount && draft.backupCodes.length) ||
     (account.keyLabels.length && draft.keys.length)
   )
-  return <Modal title={edit ? '编辑账号' : '新增账号'} large onClose={cancel} busy={busy}>
+  return <Modal title={edit ? t.editAccount : t.addAccount} large onClose={cancel} busy={busy}>
     <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
       onSubmit={e => {
         e.preventDefault()
@@ -104,12 +107,12 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
           draft.loginLinks = links.map(l => ({...l, provider:l.provider.trim()}))
           const seen = new Set<string>()
           for (const link of draft.loginLinks) {
-            if (!link.provider) throw new Error('请填写登录提供方。')
+            if (!link.provider) throw new VaultError('PROVIDER_REQUIRED')
             const key = JSON.stringify([link.provider.toLowerCase(), link.accountId])
-            if (seen.has(key)) throw new Error('登录方式重复，请检查提供方和关联账号。')
+            if (seen.has(key)) throw new VaultError('DUPLICATE_LOGIN')
             seen.add(key)
           }
-          if (replace && count && !draft.backupCodes.length) throw new Error('请填写新备用码，或取消整组替换。')
+          if (replace && count && !draft.backupCodes.length) throw new VaultError('CODES_REQUIRED')
           draft.removeBackups = removed
           preview.clear()
           if (changes(draft) && !master) {
@@ -118,65 +121,65 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
             return
           }
           const state = await api.save(draft, account?.id, master || undefined)
-          commit(state, edit ? '已更新账号' : '已添加账号', account?.id)
+          commit(state, edit ? t.accountUpdated : t.accountAdded, account?.id)
         })
       }}>
-      <label>账号名称<input name="name" data-initial="" placeholder="网站或应用名称（选填）" defaultValue={account?.name} /></label>
+      <label>{t.accountName}<input name="name" data-initial="" placeholder={t.nameHint} defaultValue={account?.name} /></label>
       <div className="form-pair">
-        <label>用户名<input name="username" defaultValue={account?.username} /></label>
-        <label>{account?.hasPassword ? '替换密码' : '密码'}<input type="password" data-sensitive="" name="password"
-          autoComplete="off" placeholder={account?.hasPassword ? '留空保留原密码' : '输入登录密码'} /></label>
+        <label>{t.username}<input name="username" defaultValue={account?.username} /></label>
+        <label>{account?.hasPassword ? t.replacePassword : t.password}<input type="password" data-sensitive="" name="password"
+          autoComplete="off" placeholder={account?.hasPassword ? t.keepPassword : t.enterPassword} /></label>
       </div>
       <div className="form-pair">
-        <label>邮箱<input name="email" inputMode="email" defaultValue={account?.email} /></label>
-        <label>电话<input name="phone" inputMode="tel" defaultValue={account?.phone} /></label>
+        <label>{t.email}<input name="email" inputMode="email" defaultValue={account?.email} /></label>
+        <label>{t.phone}<input name="phone" inputMode="tel" defaultValue={account?.phone} /></label>
       </div>
       <div className="form-pair">
-        <label>网址<textarea name="urls" rows={2} placeholder="每行一个网址" defaultValue={account?.urls.join('\n')} /></label>
-        <label>别名<textarea name="aliases" rows={2} placeholder="每行一个别名" defaultValue={account?.aliases.join('\n')} /></label>
+        <label>{t.website}<textarea name="urls" rows={2} placeholder={t.websiteHint} defaultValue={account?.urls.join('\n')} /></label>
+        <label>{t.aliases}<textarea name="aliases" rows={2} placeholder={t.aliasHint} defaultValue={account?.aliases.join('\n')} /></label>
       </div>
       <LoginEditor links={links} accounts={accounts.filter(a => a.id !== account?.id)} change={setLinks}/>
-      <label>普通备注<textarea name="note" rows={2} placeholder="解锁后可直接查看" defaultValue={account?.note} /></label>
+      <label>{t.note}<textarea name="note" rows={2} placeholder={t.noteHint} defaultValue={account?.note} /></label>
       <hr />
       <div>
-        <h3>密钥与敏感内容</h3>
+        <h3>{t.keysAndSecrets}</h3>
         <p className="muted">{edit
-          ? '留空即可保留原内容。填写密钥或备用码将替换对应的整组内容。'
-          : '按需填写。查看原文需要再次验证主密码。'}</p>
+          ? t.replaceHelp
+          : t.secretsHelp}</p>
       </div>
       <div className="stack">
-        {account && account.keyLabels.length > 0 && <p className="muted">现有密钥 · {account.keyLabels.join('、')}</p>}
+        {account && account.keyLabels.length > 0 && <p className="muted">{t.existingKeys} · {account.keyLabels.join(t.separator)}</p>}
         {keys.map((k, i) => <div className="row key-row" key={k}>
-          <label>密钥 {i + 1}<input name={'keyLabel' + k} placeholder="密钥名称" /></label>
-          <label>密钥值<input name={'keyValue' + k} type="password" autoComplete="off" data-sensitive="" /></label>
-          <button type="button" className="icon" aria-label={'移除新密钥 ' + (i + 1)}
+          <label>{t.key} {i + 1}<input name={'keyLabel' + k} placeholder={t.keyName} /></label>
+          <label>{t.keyValue}<input name={'keyValue' + k} type="password" autoComplete="off" data-sensitive="" /></label>
+          <button type="button" className="icon" aria-label={t.removeKey + ' ' + (i + 1)}
             onClick={() => setKeys(current => current.filter(id => id !== k))}><X size={16}/></button>
         </div>)}
         <button type="button" className="add-key" onClick={() => {
           const id = next.current++
           setKeys(current => [...current, id])
-        }}><Plus size={16} />添加普通密钥</button>
+        }}><Plus size={16} />{t.addKey}</button>
       </div>
-      <label>TOTP 原始密钥
+      <label>{t.totpSecret}
         <input type="password" name="totp" data-sensitive="" autoComplete="off"
-          placeholder={account?.hasTotp ? '已设置，留空保留' : 'Base32 密钥或 otpauth:// 链接'} />
+          placeholder={account?.hasTotp ? t.keepSecret : t.totpHint} />
       </label>
       {count > 0 && <section className="stack backup-editor">
         <div className="row between">
-          <h3>备用码 · {count} 个</h3>
+          <h3>{t.backupCount(count)}</h3>
           <button type="button" onClick={() => {
             preview.clear(); setRemoved([]); setManage(false); setReplace(!replace)
-          }}>{replace ? '取消整组替换' : '整组替换'}</button>
+          }}>{replace ? t.cancelReplace : t.replaceAll}</button>
         </div>
-        {replace ? <p className="warning">保存后将覆盖全部旧备用码。</p> : <>
+        {replace ? <p className="warning">{t.replaceWarning}</p> : <>
           <button type="button" onClick={() => {preview.clear(); setManage(!manage)}}>
-            {manage ? '收起备用码' : '管理备用码'}{removed.length ? ' · 待删除 ' + removed.length + ' 个' : ''}
+            {manage ? t.collapseCodes : t.manageCodes}{removed.length ? t.pendingDelete(removed.length) : ''}
           </button>
           {manage && <>
-            {preview.view ? <button type="button" onClick={preview.clear}>隐藏备用码 · {preview.seconds} 秒</button>
+            {preview.view ? <button type="button" onClick={preview.clear}>{t.hideCodes(preview.seconds)}</button>
               : <div className="row">
-                <input name="previewMaster" type="password" data-sensitive="" autoComplete="off" aria-label="查看备用码的主密码"
-                  placeholder="输入主密码查看原文" onKeyDown={e => {
+                <input name="previewMaster" type="password" data-sensitive="" autoComplete="off" aria-label={t.previewMaster}
+                  placeholder={t.previewHint} onKeyDown={e => {
                     if (e.key === 'Enter') {
                       e.preventDefault()
                       const form = e.currentTarget.form!
@@ -186,51 +189,52 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
                 <button type="button" disabled={busy} onClick={e => {
                   const form = e.currentTarget.form!
                   void run(() => showCodes(form))
-                }}>查看备用码</button>
+                }}>{t.viewCodes}</button>
               </div>}
             <ol className="backup-list">
               {Array.from({length:count},(_,i) => <li key={i} className={removed.includes(i) ? 'pending-delete' : ''}>
                 <small>{i+1}</small>
                 {preview.view ? <span className="revealed" data-secret-output={'backup:'+i}/> : <span className="mask">••••••••</span>}
-                <button type="button" aria-label={(removed.includes(i) ? '撤销删除' : '删除')+'第 '+(i+1)+' 条备用码'}
+                <button type="button" aria-label={removed.includes(i) ? t.undoBackup(i + 1) : t.deleteBackup(i + 1)}
                   onClick={() => setRemoved(r => r.includes(i) ? r.filter(n => n !== i) : [...r,i])}>
-                  {removed.includes(i) ? '撤销' : '删除'}</button>
+                  {removed.includes(i) ? t.undo : t.delete}</button>
               </li>)}
             </ol>
           </>}
-          {clearing && <p className="warning">保存后将清空全部备用码。可撤销删除或取消编辑。</p>}
+          {clearing && <p className="warning">{t.clearWarning}</p>}
         </>}
       </section>}
-      {replace && <label>{count ? '新备用码' : '备用码'}<textarea name="backupCodes" data-sensitive="" rows={2}
-        placeholder="每行一个备用码" /></label>}
-      <label>敏感备注<textarea name="sensitiveNote" data-sensitive="" rows={2}
-        placeholder={account?.hasSensitiveNote ? '已有敏感备注，留空保留' : '例如恢复问题的答案'} /></label>
-      {confirm && <div className="stack callout"><p>{clearing ? '确认清空全部备用码，请验证主密码。' : '正在修改敏感内容，请验证主密码。'}</p><MasterInput /></div>}
-      <Notice message={error} />
+      {replace && <label>{count ? t.newCodes : t.backupCodes}<textarea name="backupCodes" data-sensitive="" rows={2}
+        placeholder={t.codesHint} /></label>}
+      <label>{t.privateNote}<textarea name="sensitiveNote" data-sensitive="" rows={2}
+        placeholder={account?.hasSensitiveNote ? t.keepPrivateNote : t.privateHint} /></label>
+      {confirm && <div className="stack callout"><p>{clearing ? t.verifyClear : t.verifyChanges}</p><MasterInput /></div>}
+      <Notice code={error} />
       <div className="actions">
-        <button type="button" onClick={cancel} disabled={busy}>取消</button>
-        <button className="primary" disabled={busy}>{busy ? '保存中…' : confirm ? '验证并保存' : '保存账号'}</button>
+        <button type="button" onClick={cancel} disabled={busy}>{t.cancel}</button>
+        <button className="primary" disabled={busy}>{busy ? t.saving : confirm ? t.verifySave : t.save}</button>
       </div>
     </form>
   </Modal>
 }
 
 export function RemoveAccount({ account, accounts, cancel, commit }: BaseProps & { account: Account; accounts: Account[] }) {
+  const { t } = useLanguage()
   const affected = accounts.filter(a => a.loginLinks.some(l => l.accountId === account.id))
   const { busy, error, run } = useAction()
-  return <Modal title="删除账号" busy={busy} onClose={cancel}>
+  return <Modal title={t.deleteAccount} busy={busy} onClose={cancel}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
       const master = takeValue(e.currentTarget, 'master')
-      void run(async () => commit(await api.remove(account.id, master), '已删除账号'))
+      void run(async () => commit(await api.remove(account.id, master), t.deleted))
     }}>
-      {!!affected.length && <p className="warning">以下账号将保留并显示「待关联」，不会撤销网站授权。{affected.map(identity).join('、')}</p>}
-      <p>删除「{accountName(account)}」及其密码、密钥、备用码和备注？此操作无法撤销。</p>
+      {!!affected.length && <p className="warning">{t.affected(affected.map(a => identity(a, t)).join(t.separator))}</p>}
+      <p>{t.confirmDeletion(accountName(account, t))}</p>
       <MasterInput initial />
-      <Notice message={error} />
+      <Notice code={error} />
       <div className="actions">
-        <button type="button" onClick={cancel} disabled={busy}>取消</button>
-        <button className="destructive" disabled={busy}>{busy ? '删除中…' : '确认删除'}</button>
+        <button type="button" onClick={cancel} disabled={busy}>{t.cancel}</button>
+        <button className="destructive" disabled={busy}>{busy ? t.deleting : t.confirmDelete}</button>
       </div>
     </form>
   </Modal>
@@ -242,9 +246,10 @@ export function Transfer({ exporting, account, cancel, commit, done, picking }: 
   done: (message: string) => void
   picking: (open: boolean) => void
 }) {
+  const { t } = useLanguage()
   const { busy, error, run } = useAction()
   const [format, setFormat] = useState<Format>('encrypted')
-  const title = exporting ? account ? '导出当前账号' : '导出全部账号' : '导入账号'
+  const title = exporting ? account ? t.exportCurrent : t.exportAll : t.importAccounts
   return <Modal title={title} busy={busy} onClose={cancel}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
@@ -254,16 +259,16 @@ export function Transfer({ exporting, account, cancel, commit, done, picking }: 
       const master = takeValue(form, 'master')
       void run(async () => {
         if (exporting && format === 'encrypted' && password !== confirmation) {
-          throw new Error('两次输入的备份密码不一致。')
+          throw new VaultError('BACKUP_MISMATCH')
         }
         picking(true)
         try {
           if (exporting) {
             await api.exportFile(format, master, password || undefined, account ? [account.id] : undefined)
-            done(format === 'encrypted' ? '已导出加密备份' : '已导出明文文件，请妥善保管')
+            done(format === 'encrypted' ? t.exportedBackup : t.exportedPlain)
           } else {
             const result = await api.importFile(password || undefined)
-            commit(result.state, '导入完成，新增 ' + result.added + ' 条，跳过 ' + result.skipped + ' 条')
+            commit(result.state, t.imported(result.added, result.skipped))
           }
         } finally {
           picking(false)
@@ -271,40 +276,40 @@ export function Transfer({ exporting, account, cancel, commit, done, picking }: 
       })
     }}>
       {exporting ? <>
-        {account && <p>仅导出「{accountName(account)}」的资料。</p>}
-        <label>文件格式
+        {account && <p>{t.onlyAccount(accountName(account, t))}</p>}
+        <label>{t.format}
           <select value={format} onChange={e => setFormat(e.target.value as Format)} disabled={busy}>
-            <option value="encrypted">加密备份 · .pvault</option>
-            <option value="json">明文 JSON</option>
-            <option value="csv">明文 CSV</option>
+            <option value="encrypted">{t.encrypted}</option>
+            <option value="json">{t.json}</option>
+            <option value="csv">{t.csv}</option>
           </select>
         </label>
         {format === 'encrypted'
           ? <>
-            <p className="muted">请设置独立的备份密码。恢复文件时需要输入此密码。</p>
-            <MasterInput name="filePassword" label="备份密码" first />
-            <MasterInput name="repeat" label="确认备份密码" first />
+            <p className="muted">{t.backupHelp}</p>
+            <MasterInput name="filePassword" label={t.backupPassword} first />
+            <MasterInput name="repeat" label={t.confirmBackup} first />
           </>
           : <p className="warning">
-            {format === 'csv' && 'CSV 仅导出同时有网址和密码的账号，包含名称、首个网址、用户名、密码和普通备注。请勿用电子表格打开。'}
-            任何拿到文件的人都能查看其中的明文信息。仅在迁移时使用，完成后请删除文件。
+            {format === 'csv' && t.csvWarning}
+            {t.plaintextWarning}
           </p>}
-        <small>请选择新的文件名，已有文件不会被覆盖。</small>
-        <MasterInput label="验证当前主密码" />
+        <small>{t.newFilename}</small>
+        <MasterInput label={t.verifyCurrent} />
       </> : <>
-        <div className="row"><FileLock2 size={20}/><strong>文件仅在本机处理</strong></div>
-        <p>支持浏览器导出的 CSV、明文 JSON 和加密备份（.pvault）。</p>
-        <label>备份密码（仅导入加密备份时填写）
-          <input name="filePassword" data-sensitive="" type="password" autoComplete="off" placeholder="CSV 和明文 JSON 请留空" />
+        <div className="row"><FileLock2 size={20}/><strong>{t.localOnly}</strong></div>
+        <p>{t.formats}</p>
+        <label>{t.importPassword}
+          <input name="filePassword" data-sensitive="" type="password" autoComplete="off" placeholder={t.importHint} />
         </label>
-        <p className="muted">CSV 中的备注会存入敏感备注。请在导入完成后核对账号，并删除不再需要的明文源文件。</p>
+        <p className="muted">{t.importNote}</p>
       </>}
-      <Notice message={error} />
+      <Notice code={error} />
       <div className="actions">
-        <button type="button" disabled={busy} onClick={cancel}>取消</button>
+        <button type="button" disabled={busy} onClick={cancel}>{t.cancel}</button>
         <button className="primary" disabled={busy}>
           {exporting ? <ArrowDownToLine size={16}/> : <ArrowUpFromLine size={16}/>}
-          {busy ? '处理中…' : exporting ? '验证并导出' : '选择文件并导入'}
+          {busy ? t.working : exporting ? t.verifyExport : t.chooseImport}
         </button>
       </div>
     </form>

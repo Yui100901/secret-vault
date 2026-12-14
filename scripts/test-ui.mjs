@@ -3,6 +3,7 @@ import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import assert from 'node:assert/strict'
+import { testLanguages } from './test-languages.mjs'
 
 const browser = await chromium.launch({
   headless: true,
@@ -34,7 +35,7 @@ try {
     }
   })
   await page.addInitScript(() => {
-    window.vaultTest = { handlers: {}, status: 'locked' }
+    window.vaultTest = { handlers: {}, status: location.search === '?create' ? 'empty' : 'locked' }
     const fixture = window.vaultTest
     const entries = Array.from({ length: 23 }, (_, id) => ({
       name: '示例账号 ' + id,
@@ -81,7 +82,11 @@ try {
         switch (r.op) {
           case 'status':
             return fixture.status
+          case 'create':
+            fixture.status = 'open'
+            return { entries: [], layout: { ...state.layout, allIds: [] } }
           case 'unlock':
+            if (fixture.failure) throw fixture.failure
             fixture.status = 'open'
             if (fixture.slow) await new Promise((res) => (fixture.resume = res))
             return state
@@ -113,9 +118,13 @@ try {
           case 'save':
             fixture.saved = r.draft
             return state
+          case 'sort':
+            state.layout.allMode = r.mode
+            return state
           case 'touch':
             return
           case 'importFile':
+            if (fixture.importResult) return {state, ...fixture.importResult}
             await new Promise((res, rej) => (fixture.cancel = () => rej('CANCELLED')))
             return
           default:
@@ -382,6 +391,7 @@ try {
   await page.waitForTimeout(150)
   await locked()
   console.log('PASS cancel, native lock and stale unlock denial')
+  await testLanguages(page)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
