@@ -2,9 +2,9 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.1.0-alpha.2 预发布版](https://github.com/Yui100901/secret-vault/releases/tag/v0.1.0-alpha.2)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**[v0.2.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.2.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
-**English interface (development build)** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device. The published alpha.2 build does not include this feature.
+**English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
 [安装与平台支持](#安装与平台支持) · [导入与迁移](#导入与迁移) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
@@ -48,7 +48,7 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 
 ### 界面语言
 
-开发版默认使用简体中文。在创建或解锁页点「English」切换到英文，点「简体中文」切回来。进入密码本后也可在顶部工具栏切换，窄屏下只显示语言图标。切换立即生效，保留当前账号和搜索内容。语言资源可离线使用，偏好只记录在本机，不随密码库迁移。若系统禁用本地偏好存储，选择仅在当前会话内生效。
+默认使用简体中文。在创建或解锁页点「English」切换到英文，点「简体中文」切回来。进入密码本后也可在顶部工具栏切换，窄屏下只显示语言图标。切换立即生效，保留当前账号和搜索内容。语言资源可离线使用，偏好只记录在本机，不随密码库迁移。若系统禁用本地偏好存储，选择仅在当前会话内生效。
 
 ### 创建与解锁
 
