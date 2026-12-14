@@ -52,6 +52,11 @@ try {
       backupCount: 2, loginLinks: id === 11 ? [{provider:'GitHub', accountId:'2'}] : [], sensitiveFields: [],
       updatedAt: '2026-12-13T00:00:00Z',
     }))
+    entries[11].urls = ['https://example.test/login', 'https://example.test/' + 'a'.repeat(120)]
+    Object.assign(entries[5], { name: 'Microsoft', username: 'demo', email: 'personal@example.test',
+      urls: ['https://personal.example.test'], aliases: ['个人邮箱'] })
+    Object.assign(entries[6], { name: 'Microsoft', username: 'demo', email: 'work@example.test' })
+    entries[7].name = 'long-' + 'b'.repeat(120)
     const state = {
       entries,
       layout: {
@@ -98,6 +103,9 @@ try {
             return
           case 'copyVisible':
             fixture.copied = [r.id,r.field,r.token]
+            return
+          case 'copy':
+            fixture.copied = [r.id, r.field]
             return
           case 'openWebsite':
             fixture.website = [r.id,r.position]
@@ -191,8 +199,26 @@ try {
   await btn('复制密码').click()
   await btn('验证并复制').waitFor()
   await btn('取消').click()
-  await page.getByRole('button', {name:/^打开网址/}).click()
-  assert.deepEqual(await page.evaluate(() => window.vaultTest.website), ['11',0])
+  for (const width of [320, 1170, 360]) {
+    await page.setViewportSize({width, height:740})
+    const links = page.locator('.account .inline-link')
+    await links.first().waitFor()
+    assert.equal(await links.count(), 3)
+    assert(await links.evaluateAll(nodes => nodes.every(node => {
+      const label = node.previousElementSibling.getBoundingClientRect()
+      const link = node.getBoundingClientRect()
+      const group = node.closest('.group')
+      return label.bottom < link.top && link.left === label.left &&
+        node.scrollWidth <= node.clientWidth && link.right <= node.parentElement.getBoundingClientRect().right &&
+        group.scrollWidth <= group.clientWidth
+    })), 'stacked link labels and wrapped URLs at ' + width)
+  }
+  await btn('复制网址 1').click()
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.copied), ['11','url:0'])
+  assert.equal(await page.evaluate(() => window.vaultTest.website), undefined)
+  await page.getByRole('button', {name:/^打开网址 2 /}).click()
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.website), ['11',1])
+  console.log('PASS stacked website and relationship labels, long URLs, separate copy and open')
   await showAll()
   await page.evaluate(() => window.dispatchEvent(new Event('blur')))
   await page.locator('.revealed').first().waitFor({state:'detached'})
@@ -231,7 +257,53 @@ try {
     await btn('编辑').click()
     await btn('添加登录方式').click()
     await page.locator('[list=providers]').last().fill('Microsoft')
-    await page.locator('.login-editor select').last().selectOption('5')
+    const rows = page.locator('.login-editor')
+    const input = rows.last().getByRole('combobox', {name:'搜索关联账号'})
+    const choices = rows.last().getByRole('option')
+    await input.tap()
+    assert.equal(await choices.count(), 22) // the edited account is excluded
+    assert.match(await choices.first().textContent(), /personal@example.test/)
+    await input.fill('long-')
+    assert(await choices.first().evaluate(node => node.scrollWidth <= node.clientWidth))
+    await btn('清空关联账号搜索').tap()
+    assert.equal(await choices.count(), 22)
+    await input.fill('示例账号 11')
+    await page.getByText('没有匹配的账号').waitFor()
+    await input.press('Enter')
+    assert.equal(await page.locator('dialog[open]').count(), 1)
+    await input.fill('MICROsoft')
+    assert.equal(await choices.count(), 2)
+    await input.press('ArrowDown')
+    await input.press('Enter')
+    const selected = rows.last().locator('.picker-selected')
+    await selected.filter({hasText:'work@example.test'}).waitFor()
+    await selected.click()
+    await input.fill('个人邮箱')
+    assert.equal(await choices.count(), 1)
+    await input.press('Escape')
+    await selected.filter({hasText:'work@example.test'}).waitFor()
+    await rows.last().locator('.picker-selected:focus').waitFor()
+    await selected.click()
+    await back()
+    await selected.filter({hasText:'work@example.test'}).waitFor()
+    await rows.first().locator('.picker-selected').click()
+    await rows.first().getByRole('combobox',{name:'搜索关联账号'}).fill('Microsoft')
+    await selected.click()
+    await input.fill('个人邮箱')
+    await choices.first().click()
+    await selected.filter({hasText:'personal@example.test'}).waitFor()
+    await rows.last().getByRole('button',{name:'解除关联'}).click()
+    if (width === 360) await page.setViewportSize({width, height:244})
+    await input.fill('personal.example.test')
+    assert(await input.evaluate(node => node.getBoundingClientRect().top > 0))
+    assert(await choices.first().evaluate(node => node.getBoundingClientRect().bottom < window.innerHeight))
+    await choices.filter({hasText:'personal@example.test'}).tap()
+    await page.setViewportSize({width,height})
+    await selected.filter({hasText:'personal@example.test'}).waitFor()
+    await rows.first().locator('.picker-selected').filter({hasText:'示例账号 2'}).waitFor()
+    await btn('添加登录方式').click()
+    await page.locator('[list=providers]').last().fill('自定义 SSO')
+    assert(await page.locator('dialog').evaluate(node => node.scrollWidth <= node.clientWidth))
     await btn('整组替换').click()
     await page.locator('[name=backupCodes]').fill('0012-23\n\n000-00')
     await btn('保存账号').click()
@@ -241,8 +313,9 @@ try {
     const result = await page.evaluate(() => window.vaultTest.saved)
     assert.deepEqual(result.backupCodes,['0012-23','000-00'])
     assert.deepEqual(result.removeBackups,[])
-    assert.deepEqual(result.loginLinks,[{provider:'GitHub',accountId:'2'},{provider:'Microsoft',accountId:'5'}])
-    console.log('PASS '+width+' preview, delete/cancel, group replacement, add provider and save')
+    assert.deepEqual(result.loginLinks,[{provider:'GitHub',accountId:'2'},{provider:'Microsoft',accountId:'5'},
+      {provider:'自定义 SSO',accountId:null}])
+    console.log('PASS '+width+' backup edits, account search, change, cancel, unlink and save')
   }
   await page.setViewportSize({width:360,height:740})
   await btn('编辑').click()

@@ -156,7 +156,7 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       <div className="field-body"><span>{label}</span>{website
         ? <button className="inline-link" aria-label={'打开' + label + ' ' + value} disabled={busy || disabled}
             onClick={() => void run(() => api.openWebsite(account.id, Number(field.slice(4))))}>
-            {value}<ExternalLink size={14}/></button>
+            <span dir="ltr">{value}</span><ExternalLink size={14}/></button>
         : <div dir="auto">{value}</div>}</div>
       <button className="icon" title={'复制' + label} aria-label={'复制' + label} disabled={busy || disabled}
         onClick={() => void run(async () => {

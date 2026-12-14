@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { ArrowUpRight, Link2, Plus, X } from 'lucide-react'
+import { ArrowUpRight, Link2, Plus, Trash2 } from 'lucide-react'
 import type { Account, LoginLink } from './api'
+import { AccountPicker } from './AccountPicker'
 import { accountName } from './ui'
 
 export function identity(a: Account) {
@@ -10,9 +10,6 @@ export function identity(a: Account) {
 export function LoginEditor({ links, accounts, change }: {
   links: LoginLink[]; accounts: Account[]; change: (links:LoginLink[]) => void
 }) {
-  const [search, setSearch] = useState('')
-  const matches = (a: Account) => [identity(a), a.email, ...a.urls, ...a.aliases].join(' ')
-    .toLowerCase().includes(search.trim().toLowerCase())
   function update(i: number, patch: Partial<LoginLink>) {
     change(links.map((link, j) => j === i ? {...link, ...patch} : link))
   }
@@ -23,20 +20,15 @@ export function LoginEditor({ links, accounts, change }: {
         <Plus size={16}/>添加登录方式</button>
     </div>
     {!!links.length && <>
-      <small>可与独立密码同时使用。只记录登录关系，不会发起授权或复制对方的凭据。</small>
-      {accounts.length > 0 && <input aria-label="搜索可关联账号" placeholder="搜索可关联账号的名称、网址或邮箱"
-        value={search} onChange={e => setSearch(e.target.value)} />}
+      <small>只填提供方也可以保存。关联账号仅记录登录关系，不会发起授权。</small>
       <datalist id="providers">{['GitHub','Google','Apple','Microsoft','微信','企业 SSO'].map(p => <option key={p} value={p}/>)}</datalist>
       {links.map((link,i) => <div className="login-editor" key={i}>
         <label>提供方<input list="providers" placeholder="例如 GitHub" required value={link.provider}
           onChange={e => update(i,{provider:e.target.value})}/></label>
-        <label>关联账号<select value={link.accountId ?? ''} onChange={e => update(i,{accountId:e.target.value || null})}>
-          <option value="">只记提供方，稍后关联</option>
-          {accounts.filter(a => a.id === link.accountId || matches(a)).map(a =>
-            <option value={a.id} key={a.id}>{identity(a)}</option>)}
-        </select></label>
-        <button type="button" className="icon" aria-label={'移除登录方式 '+(i+1)}
-          onClick={() => change(links.filter((_,j) => i !== j))}><X size={16}/></button>
+        <AccountPicker accounts={accounts} provider={link.provider} accountId={link.accountId}
+          onSelect={accountId => update(i, {accountId})}/>
+        <button type="button" className="icon remove-login" title="移除登录方式" aria-label={'移除登录方式 '+(i+1)}
+          onClick={() => change(links.filter((_,j) => i !== j))}><Trash2 size={16}/></button>
       </div>)}
     </>}
   </section>
@@ -52,7 +44,7 @@ export function LoginLinks({ account, accounts, visit }: {
       <Link2 size={17}/>
       <div className="field-body"><span>{label}</span>
         {target ? <button className="inline-link" onClick={() => visit(target.id)}>
-          {identity(target)}<ArrowUpRight size={16}/></button> : <div>待关联</div>}
+          <span>{identity(target)}</span><ArrowUpRight size={16}/></button> : <div>待关联</div>}
       </div>
     </div>
   }
