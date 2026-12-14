@@ -84,7 +84,8 @@ hr { border: 0; border-top: 1px solid var(--line); width: 100%; margin: 1px 0 }
   min-height: 100vh;
   min-height: 100dvh;
   background: radial-gradient(ellipse at 50% 35%, #f1efff, transparent 70%), var(--wash);
-  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 .welcome {
   padding: clamp(22px, 5vw, 38px);
@@ -106,9 +107,10 @@ dialog {
   padding: 0;
   border-radius: 19px;
   width: min(430px, 100% - 28px);
-  max-width: none;
+  max-width: calc(100% - 2 * max(12px, env(safe-area-inset-left), env(safe-area-inset-right)));
   max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - max(48px, env(safe-area-inset-top) + env(safe-area-inset-bottom) + 16px));
+  max-height: calc(100dvh - 2 * max(12px, env(safe-area-inset-top), env(safe-area-inset-bottom)));
+  scroll-padding-block: 80px 20px;
   box-shadow: 0 20px 100px #121e4333;
   overscroll-behavior: contain;
 }
@@ -166,6 +168,7 @@ dialog.wide { scroll-padding-block: 80px 88px }
   background: var(--paper);
   border-right: 1px solid var(--line);
 }
+.sidebar[hidden] { display: none }
 .list-head { padding: 24px 20px 14px; display: grid; gap: 17px }
 .list-head .primary { min-height: 35px; padding-inline: 12px }
 .search { position: relative; display: flex; align-items: center }
@@ -314,7 +317,6 @@ button.star.marked { color: #c2830c }
   .dialog-body { padding: 17px }
   .dialog-head { padding: 12px 11px 12px 17px }
   .form-pair { grid-template-columns: minmax(0, 1fr) }
-  .list-head .primary { min-height: 37px }
   .list-row { padding-inline: 2px }
   .list-controls nav button { padding-inline: 7px }
   .empty { padding: 24px 3px }
@@ -326,12 +328,25 @@ button.star.marked { color: #c2830c }
   .toolbar button { width: 42px }
 }
 @media (max-width: 345px) {
-  .toolbar .brand strong { font-size: 14px }
-  .toolbar button { width: 40px }
+  .toolbar .brand strong { display: none }
   .list-head { padding-inline: 11px }
   .list-controls { gap: 4px }
   .list-controls nav button { padding-inline: 5px }
   .group { padding-inline: 13px }
   .account { padding-inline: 11px }
   .entry-field > button:last-child { margin-right: -7px }
+}
+@media (pointer: coarse) {
+  .toolbar button { width: auto; min-width: 44px }
+  button, select { touch-action: manipulation }
+}
+/* Short landscape views and the Android keyboard can leave little room for a
+   scrollable account list or the field between a sticky title and action bar. */
+@media (max-height: 500px) {
+  .sidebar { overflow-y: auto; scroll-padding-block: 10px }
+  .account-list { flex: none; overflow: visible }
+  .dialog-head, .wide .actions { position: static }
+  dialog, dialog.wide { scroll-padding-block: 14px }
+  .welcome .brand { margin-bottom: 12px }
+  .welcome form { margin-top: 12px }
 }

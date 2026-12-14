@@ -2,11 +2,24 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**v0.1.0-alpha.1 正在开发。** 当前以桌面端为主，移动端尚未完成原生适配。请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**v0.1.0-alpha.1 正在开发。** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
-[Windows 安装](#windows-安装) · [导入与迁移](#导入与迁移) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
+[安装与平台支持](#安装与平台支持) · [导入与迁移](#导入与迁移) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
 ![Secret Vault 账号列表、收藏与动态验证码界面，使用虚构数据](docs/desktop.png)
+
+## 安装与平台支持
+
+各平台的测试包在对应 GitHub Actions 工作流中提供，保留 30 天。下载后先解压，再核对包内的 SHA-256 校验文件。请按下表选择系统、架构和安装说明。
+
+| 平台 | 目标环境 | 格式与签名 | 本地构建 |
+| --- | --- | --- | --- |
+| [Windows](#windows-安装) | Windows 10 22H2 / 11 x64 | 当前用户 NSIS 安装包，未签名 | `pnpm run build:windows` |
+| [Android](docs/android.md) | Android 7.0 起，ARM64 | 临时测试签名 APK | `pnpm run build:android` |
+| [Linux](docs/linux.md) | Ubuntu 24.04 x86_64 | 未签名的 DEB | `pnpm run build:linux` |
+| [macOS](docs/macos.md) | macOS 12 起，Apple Silicon | DMG 和 APP 压缩包，临时签名，未经公证 | `pnpm run build:macos` |
+
+**升级 Android 测试包前请先备份。** 每次构建使用独立临时签名，不能直接覆盖旧包。卸载会删除本地密码本，请先导出 `.pvault` 并在另一台设备验证能恢复。详见[Android 迁移说明](docs/android-native.md)。
 
 ## Windows 安装
 
@@ -43,6 +56,7 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 - 一个账号可保存多个别名、网址、密钥和备用码。只有密钥的记录也可以保存。编辑时，留空的敏感字段会保留原值，填入新密钥列表或备用码列表会替换原来的整组内容。
 - 「全部」和「收藏」分别记住手动顺序。点星标收藏后，可以单独调整常用账号的位置，也可以切换为按名称或最近更新排序。
 - 敏感明文显示 15 秒后隐藏，窗口失焦时提前隐藏。闲置 5 分钟自动锁定。离开设备前可点右上角的「锁定」。
+- 桌面端按 Ctrl+F 搜索、Ctrl+N 新增、Ctrl+L 锁定。Mac 使用 ⌘ 键。Android 返回键依次收起明文或对话框、返回列表、清除搜索并锁定。切至后台会锁定，正在使用系统文件选择器时有最多 90 秒的操作时间。
 
 ## 导入与迁移
 
@@ -77,6 +91,8 @@ pnpm run build:desktop:debug
 
 核心逻辑在 `crates/vault-core`，原生窗口、文件和剪贴板适配在 `src-tauri`，界面在 `src`。仓库的测试样本和上图均使用虚构数据。
 
+`pnpm run test:ui` 使用本机 Chrome 测试窄屏、返回键、快捷键和锁定时序，也可以设置 `SV_CHROME` 指向 Chromium。此测试模拟原生调用。各平台安装测试使用单独的临时环境。跨平台迁移工作流只传递由公开测试样本生成的加密文件，在 Linux、macOS 和返回的 Linux 环境中分别建库，核对完整字段、收藏与排序。
+
 ### 构建 Windows 安装包
 
 在 Windows x64 上按上述步骤安装开发依赖后运行 `pnpm run build:windows`。构建使用 MSVC 目标和锁定的依赖，首次构建需要联网获取打包工具。输出位于 `artifacts/windows/<版本>/`，包括 NSIS 安装包和 SHA-256 校验文件。发布新版本时同步更新 `package.json`、`src-tauri/tauri.conf.json` 和 `src-tauri/Cargo.toml`，并刷新对应锁文件。
@@ -87,4 +103,4 @@ pnpm run build:desktop:debug
 
 - 在 Windows 10 和 11 的全新系统上复核交互式安装、缺失 WebView2 时的流程与跨设备迁移。
 - 补充导入冲突预览、密钥逐项删除和备用码使用标记。
-- 接入 Android 系统文件选择器，验证应用切到后台、锁屏与恢复时的行为。
+- 在不同厂商的 Android ARM64 手机上复核文件选择、锁屏、后台恢复和输入法适配。

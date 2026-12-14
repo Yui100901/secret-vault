@@ -10,6 +10,11 @@
     "tauri": "tauri",
     "build:desktop:debug": "tauri build --debug --no-bundle -- --locked",
     "build:windows": "node scripts/windows/package.mjs",
+    "build:linux": "bash scripts/linux/package.sh",
+    "build:macos": "bash scripts/macos/package.sh",
+    "prepare:android": "node scripts/android/package.mjs --prepare",
+    "build:android": "node scripts/android/package.mjs",
+    "test:ui": "pnpm build && node scripts/test-ui.mjs",
     "test:core": "cargo test --locked -p vault-core"
   },
   "dependencies": {

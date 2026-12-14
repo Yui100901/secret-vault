@@ -1,0 +1,192 @@
+//! The Android document picker transfers ownership of one descriptor, never paths,
+//! vault contents or secrets. Only the Rust command worker calls this plugin.
+use super::{Bridge, Error, Result, Zeroizing, MAX_FILE};
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::c_void,
+    fs::File,
+    io::{ErrorKind, Read, Write},
+    os::fd::FromRawFd,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+use tauri::{
+    plugin::{Builder, PluginHandle, TauriPlugin},
+    AppHandle, Emitter, Manager, Wry,
+};
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+struct Documents(PluginHandle<Wry>);
+
+pub(super) fn init() -> TauriPlugin<Wry> {
+    Builder::new("vault-documents")
+        .setup(|app, api| {
+            let plugin =
+                api.register_android_plugin("com.yui100901.secretvault", "VaultDocumentsPlugin")?;
+            app.manage(Documents(plugin));
+            let _ = APP.set(app.clone());
+            Ok(())
+        })
+        .build()
+}
+
+// JNI exports match MainActivity's two no-argument instance methods. The Android
+// main thread must not wait for file I/O, password verification or the clipboard.
+#[no_mangle]
+pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeLock(
+    _: *mut c_void,
+    _: *mut c_void,
+) {
+    if let Some(app) = APP.get() {
+        if let Some(bridge) = app.try_state::<Bridge>() {
+            bridge.lock_now(app);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeFocused(
+    _: *mut c_void,
+    _: *mut c_void,
+) {
+    if let Some(app) = APP.get() {
+        if let Some(bridge) = app.try_state::<Bridge>() {
+            bridge.retry_clipboard(app);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeBack(
+    _: *mut c_void,
+    _: *mut c_void,
+) -> u8 {
+    let Some(app) = APP.get() else { return 0 };
+    let Some(bridge) = app.try_state::<Bridge>() else {
+        return 0;
+    };
+    let open = bridge.session.try_lock().is_ok_and(|mut session| {
+        session.generation == bridge.current()
+            && session.vault.as_mut().is_ok_and(|v| v.status() == "open")
+    });
+    u8::from(open && app.emit("vault-back", ()).is_ok())
+}
+
+#[derive(Serialize)]
+struct Selection<'a> {
+    extension: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+enum Selected {
+    Open { fd: i32 },
+    Cancelled,
+    Locked,
+    Invalid,
+    Failed,
+}
+
+fn choose(app: &AppHandle, bridge: &Bridge, epoch: u64, extension: &str) -> Result<File> {
+    bridge.require_open(epoch)?;
+    let window = app.get_webview_window("main").ok_or(Error::Locked)?;
+    let docs = app.try_state::<Documents>().ok_or(Error::Io)?;
+    let response = docs
+        .0
+        .run_mobile_plugin_with_webview::<Selected>(
+            window.as_ref(),
+            "choose",
+            Selection { extension },
+        )
+        .map_err(|_| Error::Io)?;
+    let file = match response {
+        // SAFETY: the in-process Kotlin plugin returns the result of detachFd()
+        // exactly once. This value is never decoded from a WebView request.
+        Selected::Open { fd } if fd >= 0 => unsafe { File::from_raw_fd(fd) },
+        Selected::Cancelled => return Err(Error::Cancelled),
+        Selected::Locked => return Err(Error::Locked),
+        Selected::Invalid => return Err(Error::Invalid),
+        _ => return Err(Error::Io),
+    };
+    // Adopt the descriptor before checking the epoch so stale results close it too.
+    bridge.require_open(epoch)?;
+    Ok(file)
+}
+
+pub(super) fn import_file(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut file = choose(app, bridge, epoch, "")?;
+    // Content providers may return a pipe without a meaningful file length.
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        bridge.require_open(epoch)?;
+        if Instant::now() >= deadline {
+            return Err(Error::Io);
+        }
+        let n = match file.read(&mut chunk[..]) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Error::Io),
+        };
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > MAX_FILE as usize {
+            return Err(Error::Invalid);
+        }
+        bytes.try_reserve(n).map_err(|_| Error::Io)?;
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    if bytes.is_empty() {
+        return Err(Error::Invalid);
+    }
+    bridge.require_open(epoch)?;
+    Ok(bytes)
+}
+
+pub(super) fn export_file(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+    format: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_FILE {
+        return Err(Error::Invalid);
+    }
+    let extension = match format {
+        "encrypted" => "pvault",
+        "json" => "json",
+        "csv" => "csv",
+        _ => return Err(Error::Unsupported),
+    };
+    let mut file = choose(app, bridge, epoch, extension)?;
+    // Never open in truncate mode. Only write a newly created, empty local document.
+    let meta = file.metadata().map_err(|_| Error::Io)?;
+    if !meta.is_file() || meta.len() != 0 {
+        return Err(Error::Invalid);
+    }
+    let result = (|| {
+        for chunk in bytes.chunks(64 * 1024) {
+            bridge.require_open(epoch)?;
+            file.write_all(chunk).map_err(|_| Error::Io)?;
+        }
+        file.sync_all().map_err(|_| Error::Io)?;
+        bridge.require_open(epoch)
+    })();
+    if result.is_err() {
+        let _ = file.set_len(0);
+        let _ = file.sync_all();
+    }
+    result
+}

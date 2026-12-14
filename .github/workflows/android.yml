@@ -1,0 +1,100 @@
+name: Android test APK
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android.yml'
+      - 'scripts/android/**'
+      - 'src-tauri/src/android.rs'
+      - 'src-tauri/tauri.android.conf.json'
+      - 'src-tauri/src/lib.rs'
+      - 'src-tauri/Cargo.*'
+      - 'package.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Android ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Install Android targets
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup target add ${{ matrix.target }}-linux-android
+      - name: Restore compiler dependencies
+        id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+            src-tauri/target/release
+            src-tauri/target/${{ matrix.target }}-linux-android/release
+          key: android-${{ matrix.target }}-${{ hashFiles('src-tauri/Cargo.lock', 'pnpm-lock.yaml') }}
+      - name: Build, sign and verify APK
+        id: package
+        run: |
+          pnpm run build:android ${{ matrix.target == 'x86_64' && '--emulator' || '' }}
+          git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Upload ARM64 test APK and SHA-256 only
+        id: artifact
+        if: matrix.target == 'aarch64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            ${{ steps.package.outputs.apk }}
+            ${{ steps.package.outputs.apk }}.sha256
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
+      - name: Record package details
+        if: matrix.target == 'aarch64'
+        run: |
+          echo '## Android ARM64 · API 24+' >> "$GITHUB_STEP_SUMMARY"
+          echo '[Download test APK and SHA-256](${{ steps.artifact.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Temporary test signature. Export a backup before uninstalling or changing builds.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'APK SHA-256 `${{ steps.package.outputs.hash }}`' >> "$GITHUB_STEP_SUMMARY"
+      - name: Cache compiler dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+            src-tauri/target/release
+            src-tauri/target/${{ matrix.target }}-linux-android/release
+      - name: Install and run offline smoke test on Android 15
+        if: matrix.target == 'x86_64'
+        timeout-minutes: 20
+        env:
+          SV_TEST_RUNNER: ${{ runner.environment }}
+        run: bash scripts/android/emulator.sh "${{ steps.package.outputs.apk }}"
