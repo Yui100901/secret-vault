@@ -43,6 +43,7 @@ pub struct Vault {
 }
 
 struct Session {
+    version: String,
     snapshot: Snapshot,
     daily: Daily,
     last: Instant,
@@ -100,7 +101,11 @@ impl Session {
                 Ok(Account::from(&e))
             })
             .collect::<Result<_>>()?;
-        Ok(State { entries, layout })
+        Ok(State {
+            entries,
+            layout,
+            version: self.version.clone(),
+        })
     }
 }
 
@@ -169,9 +174,11 @@ impl Vault {
             layout,
             entries: Default::default(),
         };
+        let version = random_id()?;
         self.store.commit(None, &snapshot)?;
         self.initialized = true;
         self.active = Some(Session {
+            version,
             daily,
             snapshot,
             last: Instant::now(),
@@ -184,6 +191,7 @@ impl Vault {
         let snapshot = self.store.load()?.ok_or(Error::Invalid)?;
         let daily = crypto::unlock(&snapshot.header, master)?;
         let session = Session {
+            version: random_id()?,
             daily,
             snapshot,
             last: Instant::now(),
@@ -198,6 +206,19 @@ impl Vault {
         let s = self.session()?;
         s.state(&s.snapshot)
     }
+    /// An input form is valid for exactly the session and committed state it showed.
+    /// Check disk too: a second process may have changed rows or rotated the header.
+    pub fn require_version(&mut self, expected: &str) -> Result<()> {
+        if self.session()?.version != expected {
+            return Err(Error::Conflict);
+        }
+        let current = self.active.as_ref().ok_or(Error::Locked)?;
+        if self.store.load()?.as_ref() != Some(&current.snapshot) {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     fn commit(&mut self, mut next: Snapshot, layout: Option<Layout>) -> Result<State> {
         let session = self.session()?;
         if let Some(layout) = layout {
@@ -205,25 +226,40 @@ impl Vault {
                 .codec()
                 .seal_layout(next.layout.revision + 1, &layout)?;
         }
-        let state = session.state(&next)?;
+        let mut state = session.state(&next)?;
+        state.version = random_id()?;
         let session = self.active.as_mut().ok_or(Error::Locked)?;
         self.store.commit(Some(&session.snapshot), &next)?;
+        session.version = state.version.clone();
         session.snapshot = next;
         Ok(state)
     }
     pub fn change_master(&mut self, old: &str, new: &str) -> Result<()> {
+        self.change_master_checked(old, new, || Ok(()))
+    }
+    pub fn change_master_checked(
+        &mut self,
+        old: &str,
+        new: &str,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         check_password(new)?;
         let mut next = self.session()?.snapshot.clone();
         next.header = crypto::rewrap(&next.header, old, new)?;
+        check()?;
         self.commit(next, None)?;
         self.lock();
         Ok(())
     }
-    pub fn save(
+    pub fn save(&mut self, draft: Draft, id: Option<&str>, master: Option<&str>) -> Result<State> {
+        self.save_checked(draft, id, master, || Ok(()))
+    }
+    pub fn save_checked(
         &mut self,
         mut draft: Draft,
         id: Option<&str>,
         master: Option<&str>,
+        check: impl Fn() -> Result<()>,
     ) -> Result<State> {
         let session = self.session()?;
         for link in &draft.login_links {
@@ -307,9 +343,18 @@ impl Vault {
             layout = Some(updated);
         }
         codec.write(&mut next, &e)?;
+        check()?;
         self.commit(next, layout)
     }
     pub fn remove(&mut self, id: &str, master: &str) -> Result<State> {
+        self.remove_checked(id, master, || Ok(()))
+    }
+    pub fn remove_checked(
+        &mut self,
+        id: &str,
+        master: &str,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
         let s = self.session()?;
         crypto::verify(&s.snapshot.header, master)?;
         let mut next = s.snapshot.clone();
@@ -324,6 +369,7 @@ impl Vault {
                 s.codec().write(&mut next, &e)?;
             }
         }
+        check()?;
         self.commit(next, Some(layout))
     }
     fn update_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<()>) -> Result<State> {

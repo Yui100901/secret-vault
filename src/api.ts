@@ -38,7 +38,7 @@ export interface Account extends Omit<Draft,'removeKeys'|'fieldEdits'|'clear'|'r
   updatedAt: string
 }
 export interface Layout { allIds: string[]; favoriteIds: string[]; allMode: Mode; favoritesMode: Mode }
-export interface State { entries: Account[]; layout: Layout }
+export interface State { version:string; entries: Account[]; layout: Layout }
 
 export type ErrorCode = keyof typeof zhCN.errors
 
@@ -65,12 +65,12 @@ export const api = {
   status: () => call<Status>('status'),
   create: (master:string) => call<State>('create',{ master }),
   unlock: (master:string) => call<State>('unlock',{ master }),
-  changeMaster: (master:string, password:string) => call<void>("changeMaster",{ master, password }),
+  changeMaster: (version:string, master:string, password:string) => call<void>("changeMaster",{ version, master, password }),
   list: () => call<State>('list'),
   touch: () => call<void>('touch'),
   lock: () => call<void>('lock'),
-  save: (draft:Draft, id?:string, master?:string) => call<State>('save',{ draft, id, master }),
-  remove: (id:string, master:string) => call<State>('remove',{ id, master }),
+  save: (version:string, draft:Draft, id?:string, master?:string) => call<State>('save',{ version, draft, id, master }),
+  remove: (version:string, id:string, master:string) => call<State>('remove',{ version, id, master }),
   favorite: (id:string, enabled:boolean) => call<State>('favorite',{ id, enabled }),
   order: (view:View, ids:string[]) => call<State>('order',{ view, ids }),
   sort: (view:View, mode:Mode) => call<State>('sort',{ view, mode }),
@@ -82,6 +82,6 @@ export const api = {
   totp: (id:string) => call<{ code:string; expiresAt:number }>('totp',{ id }),
   copyTotp: (id:string) => call<void>('copyTotp',{ id }),
   importFile: (password?:string) => call<{state:State; added:number; skipped:number}>('importFile',{ password }),
-  exportFile: (format:Format, master:string, password?:string, ids?:string[]) =>
-    call<void>('exportFile',{ format, master, password, ids }),
+  exportFile: (version:string, format:Format, master:string, ids:string[], password?:string) =>
+    call<void>('exportFile',{ version, format, master, password, ids }),
 }

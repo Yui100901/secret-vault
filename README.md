@@ -2,7 +2,7 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.3.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.3.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**[v0.4.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.4.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
 **English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
@@ -45,6 +45,10 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 密码本和程序分开存放。数据库路径为 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。同一 Windows 用户运行开发版与安装版时会访问同一密码本，请勿同时打开两个版本。
 
 ## 日常使用
+
+### 变更冲突
+
+编辑、删除、改密和导出会核对打开操作窗口时的密码库版本。其他操作或另一个实例修改了库时，请锁定再重新解锁，核对最新内容后重试。导出只包含已确认的账号范围。
 
 ### 界面语言
 

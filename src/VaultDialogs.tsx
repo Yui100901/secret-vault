@@ -9,11 +9,13 @@ import { LoginEditor, identity } from './LoginLinks'
 import { useDisclosure } from './useDisclosure'
 
 type BaseProps = {
+  version: string
   cancel: () => void
   commit: (state: State, message: string, select?: string) => void
 }
 
-export function ChangeMaster({ cancel, lock }: { cancel: () => void; lock: () => void }) {
+export function ChangeMaster({ version, cancel, lock }: { version:string; cancel: () => void; lock: () => void }) {
+  const [review]=useState(version)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
   return <Modal title={t.changeMaster} onClose={cancel} busy={busy}>
@@ -26,7 +28,7 @@ export function ChangeMaster({ cancel, lock }: { cancel: () => void; lock: () =>
       void run(async () => {
         if (Array.from(password).length < 8) throw new VaultError('SHORT_NEW_MASTER')
         if (password !== repeat) throw new VaultError('NEW_MASTER_MISMATCH')
-        await api.changeMaster(master, password)
+        await api.changeMaster(review,master, password)
         lock()
       })
     }}>
@@ -72,7 +74,8 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
   }
 }
 
-export function EditAccount({ account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
+export function EditAccount({ version, account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
+  const [review]=useState(version)
   const { t } = useLanguage()
   const custom=useCustomFields(account)
   const [clear,setClear]=useState<string[]>([])
@@ -134,7 +137,7 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
             window.requestAnimationFrame(() => form.querySelector<HTMLInputElement>('[name=master]')?.focus())
             return
           }
-          const state = await api.save(draft, account?.id, master || undefined)
+          const state = await api.save(review,draft, account?.id, master || undefined)
           commit(state, edit ? t.accountUpdated : t.accountAdded, account?.id)
         })
       }}>
@@ -253,7 +256,8 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
   </Modal>
 }
 
-export function RemoveAccount({ account, accounts, cancel, commit }: BaseProps & { account: Account; accounts: Account[] }) {
+export function RemoveAccount({ version, account, accounts, cancel, commit }: BaseProps & { account: Account; accounts: Account[] }) {
+  const [review]=useState(version)
   const { t } = useLanguage()
   const affected = accounts.filter(a => a.loginLinks.some(l => l.accountId === account.id))
   const { busy, error, run } = useAction()
@@ -261,7 +265,7 @@ export function RemoveAccount({ account, accounts, cancel, commit }: BaseProps &
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
       const master = takeValue(e.currentTarget, 'master')
-      void run(async () => commit(await api.remove(account.id, master), t.deleted))
+      void run(async () => commit(await api.remove(review,account.id, master), t.deleted))
     }}>
       {!!affected.length && <p className="warning">{t.affected(affected.map(a => identity(a, t)).join(t.separator))}</p>}
       <p>{t.confirmDeletion(accountName(account, t))}</p>
@@ -275,14 +279,17 @@ export function RemoveAccount({ account, accounts, cancel, commit }: BaseProps &
   </Modal>
 }
 
-export function Transfer({ exporting, account, cancel, commit, done, picking }: BaseProps & {
+export function Transfer({ version, accounts, exporting, account, cancel, commit, done, picking }: BaseProps & {
+  accounts: Account[]
   exporting: boolean
   account?: Account
   done: (message: string) => void
   picking: (open: boolean) => void
 }) {
+  const [review]=useState(version)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
+  const [scope]=useState(()=>account?[account.id]:accounts.map(a=>a.id))
   const [format, setFormat] = useState<Format>('encrypted')
   const title = exporting ? account ? t.exportCurrent : t.exportAll : t.importAccounts
   return <Modal title={title} busy={busy} onClose={cancel}>
@@ -299,7 +306,7 @@ export function Transfer({ exporting, account, cancel, commit, done, picking }: 
         picking(true)
         try {
           if (exporting) {
-            await api.exportFile(format, master, password || undefined, account ? [account.id] : undefined)
+            await api.exportFile(review,format,master,scope,password || undefined)
             done(format === 'encrypted' ? t.exportedBackup : t.exportedPlain)
           } else {
             const result = await api.importFile(password || undefined)

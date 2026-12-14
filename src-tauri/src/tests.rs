@@ -5,13 +5,15 @@ use serde_json::json;
 #[test]
 fn request_and_response_contract() {
     let request = json!({
-        "op":"save","draft":{
+        "op":"save","version":"reviewed","draft":{
             "name":"demo","aliases":[],"urls":[],"username":"example",
             "email":"","phone":"","note":"","password":"fixturePassword",
             "keys":[],"totp":"","backupCodes":[],"sensitiveNote":""
         }
     });
-    let Request::Save { draft, id, master } = serde_json::from_value::<Request>(request).unwrap()
+    let Request::Save {
+        draft, id, master, ..
+    } = serde_json::from_value::<Request>(request).unwrap()
     else {
         panic!()
     };
@@ -27,11 +29,11 @@ fn request_and_response_contract() {
     assert!(serde_json::from_value::<Request>(json!({"op":"totp","id":"test","time":1})).is_err());
     assert!(serde_json::from_value::<Request>(json!({"op":"importFile","path":"denied"})).is_err());
     assert!(serde_json::from_value::<Request>(
-        json!({"op":"exportFile","format":"json","master":"demo"})
+        json!({"op":"exportFile","format":"json","master":"demo","version":"reviewed","ids":["selected"]})
     )
     .is_ok());
     assert!(serde_json::from_value::<Request>(
-        json!({"op":"changeMaster","master":"demo","password":"demo2"})
+        json!({"op":"changeMaster","master":"demo","password":"demo2","version":"reviewed"})
     )
     .is_ok());
     assert!(serde_json::from_value::<Request>(json!({"op":"copyTotp","id":"test"})).is_ok());
@@ -40,6 +42,9 @@ fn request_and_response_contract() {
         Ok(Request::OpenWebsite { position: 1, .. })
     ));
     for request in [
+        json!({"op":"exportFile","format":"json","master":"demo","version":"v"}),
+        json!({"op":"remove","id":"target","master":"demo"}),
+        json!({"op":"changeMaster","master":"demo","password":"demo2"}),
         json!({"op":"openWebsite","id":"test","position":0,"url":"https://example.test"}),
         json!({"op":"openWebsite","id":"test","position":-1}),
         json!({"op":"copyVisible","id":"test","field":"password","visible":true}),

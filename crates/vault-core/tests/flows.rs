@@ -660,3 +660,41 @@ fn remove_and_reseal_indexed_fields_without_losing_values() -> Result<()> {
     assert_eq!(dest.reveal(copied, "field:0", MASTER)?, TOKEN);
     Ok(())
 }
+
+#[test]
+fn confirmation_is_scoped_to_session_state_and_real_disk() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("version");
+    let mut first = Vault::open(&path)?;
+    first.create(MASTER)?;
+    let saved = first.save(account(), None, None)?;
+    let id = &saved.layout.all_ids[0];
+    let review = &saved.version;
+    first.require_version(review)?;
+    let mut newer = account();
+    newer.backup_codes.swap(0, 1);
+    let latest = first.save(newer, Some(id), Some(MASTER))?;
+    assert_eq!(first.require_version(review).err(), Some(Error::Conflict));
+    let cancel = || Err(Error::Locked);
+    assert!(first
+        .save_checked(account(), Some(id), Some(MASTER), cancel)
+        .is_err());
+    assert!(first.change_master_checked(MASTER, WRONG, cancel).is_err());
+    assert!(first.remove_checked(id, MASTER, cancel).is_err());
+    first.require_version(&latest.version)?;
+    assert_eq!(first.reveal(id, "backup:0", MASTER)?, "3344-5566");
+    first.lock();
+    let reopened = first.unlock(MASTER)?;
+    assert!(first.require_version(&latest.version).is_err());
+    first.require_version(&reopened.version)?;
+    let mut second = Vault::open(&path)?;
+    second.unlock(MASTER)?;
+    second.favorite(id, true)?;
+    assert_eq!(
+        first.require_version(&reopened.version).err(),
+        Some(Error::Conflict)
+    );
+    assert_eq!(first.remove(id, MASTER).err(), Some(Error::Conflict));
+    assert_eq!(second.list()?.layout.favorite_ids[0], *id);
+    Ok(())
+}

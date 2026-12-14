@@ -62,6 +62,7 @@ enum Request {
         master: Secret,
     },
     ChangeMaster {
+        version: String,
         master: Secret,
         password: Secret,
     },
@@ -69,11 +70,13 @@ enum Request {
     Touch,
     Lock,
     Save {
+        version: String,
         draft: Box<Draft>,
         id: Option<String>,
         master: Option<Secret>,
     },
     Remove {
+        version: String,
         id: String,
         master: Secret,
     },
@@ -119,10 +122,11 @@ enum Request {
         password: Option<Secret>,
     },
     ExportFile {
+        version: String,
         format: String,
         master: Secret,
         password: Option<Secret>,
-        ids: Option<Vec<String>>,
+        ids: Vec<String>,
     },
 }
 
@@ -326,6 +330,10 @@ impl Bridge {
             session.generation = next;
         }
         reply
+    }
+
+    fn require_version(&self, epoch: u64, version: &str) -> Result<()> {
+        self.run(epoch, false, |v| v.require_version(version))
     }
 
     fn require_open(&self, generation: u64) -> Result<()> {
@@ -550,22 +558,26 @@ fn dispatch(
             });
         }
         Request::ExportFile {
+            version,
             format,
             master,
             password,
             ids,
         } => {
-            bridge.require_open(epoch)?;
+            bridge.require_version(epoch, &version)?;
             #[cfg(not(target_os = "android"))]
             let path = pick_output(app, &format)?;
             let bytes = bridge.run(epoch, false, |v| {
-                v.export(&format, &master, password.as_deref(), ids.as_deref())
+                v.require_version(&version)?;
+                let bytes = v.export(&format, &master, password.as_deref(), Some(&ids))?;
+                v.require_version(&version)?;
+                Ok(bytes)
             })?;
             drop((master, password));
             #[cfg(target_os = "android")]
-            android::export_file(app, bridge, epoch, &format, &bytes)?;
+            android::export_file(app, bridge, epoch, &format, &bytes, &version)?;
             #[cfg(not(target_os = "android"))]
-            write_new(&path, &bytes, || bridge.require_open(epoch))?;
+            write_new(&path, &bytes, || bridge.require_version(epoch, &version))?;
             return Ok(Reply::Done);
         }
         other => other,
@@ -578,8 +590,13 @@ fn dispatch(
         Request::Status => Ok(Reply::Status(v.status())),
         Request::Create { master } => v.create(&master).map(Reply::State),
         Request::Unlock { master } => v.unlock(&master).map(Reply::State),
-        Request::ChangeMaster { master, password } => {
-            v.change_master(&master, &password)?;
+        Request::ChangeMaster {
+            version,
+            master,
+            password,
+        } => {
+            v.require_version(&version)?;
+            v.change_master_checked(&master, &password, || bridge.check(epoch))?;
             drop((master, password));
             v.lock();
             bridge.clear_clipboard(app, true);
@@ -595,10 +612,27 @@ fn dispatch(
             v.touch()?;
             Ok(Reply::Done)
         }
-        Request::Save { draft, id, master } => v
-            .save(*draft, id.as_deref(), master.as_deref())
-            .map(Reply::State),
-        Request::Remove { id, master } => v.remove(&id, &master).map(Reply::State),
+        Request::Save {
+            version,
+            draft,
+            id,
+            master,
+        } => {
+            v.require_version(&version)?;
+            v.save_checked(*draft, id.as_deref(), master.as_deref(), || {
+                bridge.check(epoch)
+            })
+            .map(Reply::State)
+        }
+        Request::Remove {
+            version,
+            id,
+            master,
+        } => {
+            v.require_version(&version)?;
+            v.remove_checked(&id, &master, || bridge.check(epoch))
+                .map(Reply::State)
+        }
         Request::Favorite { id, enabled } => v.favorite(&id, enabled).map(Reply::State),
         Request::Order { view, ids } => v.order(&view, ids).map(Reply::State),
         Request::Sort { view, mode } => v.sort(&view, &mode).map(Reply::State),
