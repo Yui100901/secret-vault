@@ -1,0 +1,103 @@
+name: Publish Secret Vault v0.1.0-alpha.1
+on:
+  push:
+    branches: ['release/v0.1.0-alpha.1']
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-secret-vault-v0.1.0-alpha.1
+jobs:
+  publish:
+    if: github.repository == 'Yui100901/secret-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE: '3bf3f177cbef8a7734f729963dec38e03c945681'
+      TAG: 'v0.1.0-alpha.1'
+    steps:
+      - name: Check the exact tested packages and their source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir packages
+          while read -r artifact run checksum; do
+            gh api "repos/$GH_REPO/actions/runs/$run" \
+              | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+            gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > "$artifact.zip"
+            echo "$checksum  $artifact.zip" | sha256sum --check -
+            unzip -qn "$artifact.zip" -d packages
+          done <<'BUILDS'
+          16656412731 49067104347 ac9ca6b071cd83c31f32456dbe6bdb4379fd235f277155b17ab639dd7190a95a
+          16656134288 49067104318 5384fe62ebb110a356a0e1a057cc15520f30dc590241575c5a8cc22fbba4e503
+          16655619315 49067104301 c756f1aef23c4983aeac3f2bc5761f981a350e7111dee40f0ff961d6aea28645
+          16656189151 49067104365 cf8f2795b77678365d1a744079171379b83e34758e1dc5ae935e03dec7cefffa
+          BUILDS
+          cat > packages/SHA256SUMS <<'SUMS'
+          a0c59d6a4a1add4312bc142850068d92a7bcdb03b4a7dc29349440f16e4abb8d  Secret-Vault-0.1.0-alpha.1-android-arm64-v8a-test.apk
+          3c7be0426485ec37f016f64bcffe2121e8ef4dda8925907e15b208940f03a7a1  Secret-Vault-0.1.0-alpha.1-linux-amd64.deb
+          7240546bbeabd6d6baa23ada9089832c81c7433de1cedde61d659ed7f14f5e23  Secret-Vault-0.1.0-alpha.1-macos-arm64.app.zip
+          23dbd3d5581e4c5ac1a56f2c1ccebd946fc7157f4696ab6fec08d54be422dd2e  Secret-Vault-0.1.0-alpha.1-macos-arm64.dmg
+          e6e2c1fb767458100a853215aa9145ff0cbc74024875fe1ba53e32fd9dfbc505  Secret-Vault-0.1.0-alpha.1-windows-x64-setup.exe
+          SUMS
+          (cd packages && sha256sum --check SHA256SUMS)
+          cat > notes.md <<'NOTES'
+          Secret Vault 是一款离线个人密码本。账号、密码和两步验证信息保存在本机，无需注册账号，也不依赖云端同步。
+
+          **这是 Alpha 测试版，尚未经过独立安全审计。** 建议先用虚构账号试用，保留原有密码库和恢复方式。
+
+          ## 下载
+
+          | 系统 | 适用环境 | 安装包 |
+          | --- | --- | --- |
+          | Windows | Windows 10 22H2 或 Windows 11，x64 | [EXE 安装程序](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/Secret-Vault-0.1.0-alpha.1-windows-x64-setup.exe) |
+          | Android | Android 7.0 及以上，ARM64 | [APK 测试包](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/Secret-Vault-0.1.0-alpha.1-android-arm64-v8a-test.apk) |
+          | Linux | Ubuntu 24.04，amd64 | [DEB 安装包](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/Secret-Vault-0.1.0-alpha.1-linux-amd64.deb) |
+          | macOS | macOS 12 及以上，Apple Silicon | [DMG 安装镜像](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/Secret-Vault-0.1.0-alpha.1-macos-arm64.dmg) · [应用压缩包](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/Secret-Vault-0.1.0-alpha.1-macos-arm64.app.zip) |
+
+          下载后请核对 [SHA256SUMS](https://github.com/Yui100901/secret-vault/releases/download/v0.1.0-alpha.1/SHA256SUMS) 中对应文件的校验值。页面下方的 Source code 压缩包供开发者使用。
+
+          ## 本版功能
+
+          - 使用主密码创建并解锁本地密码本，支持账号别名、网址、联系方式、收藏和自定义排序。
+          - 解锁后可直接获取或复制 TOTP 动态码。查看或复制密码、原始密钥、备用码时需要再次验证主密码。
+          - 支持浏览器 CSV 导入、加密备份和明文迁移。跨设备迁移建议使用 `.pvault`，并先在目标设备验证恢复结果。
+
+          ## 安装和升级提醒
+
+          - **Android 使用临时测试签名。** 不同构建通常不能覆盖安装。卸载会删除本地密码本，卸载前请先导出并验证加密备份。
+          - Windows 和 Linux 安装包未签名。Windows 首次安装时如缺少 WebView2，需要联网下载运行时。
+          - macOS 提供临时签名的 Apple Silicon 测试包，未经 Apple 公证，系统可能阻止首次启动。
+          - Android 已通过 Android 15 模拟器测试，ARM64 真机仍待复核。macOS 已测试安装与升级，Finder 首次启动与系统锁屏仍待复核。
+
+          [版本源码](https://github.com/Yui100901/secret-vault/tree/v0.1.0-alpha.1) · [构建与测试记录](https://github.com/Yui100901/secret-vault/pull/7/checks) · [安全说明](https://github.com/Yui100901/secret-vault/blob/v0.1.0-alpha.1/SECURITY.md)
+          NOTES
+      - name: Stage five packages and checksums, verify each upload, then publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" \
+            | jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)' >/dev/null
+          gh api "repos/$GH_REPO/releases" --paginate --slurp \
+            | jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          cd packages
+          mapfile -t files < <(awk '{print $2}' SHA256SUMS)
+          files+=(SHA256SUMS)
+          gh release create "$TAG" --draft --prerelease --target "$SOURCE" \
+            --title "Secret Vault $TAG" --notes-file ../notes.md "${files[@]}"
+          id=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id")
+          [[ $id =~ ^[0-9]+$ ]]
+          endpoint="repos/$GH_REPO/releases/$id"
+          gh api "$endpoint" > ../draft.json
+          jq -e --arg sha "$SOURCE" --arg tag "$TAG" \
+            '.draft and .prerelease and .target_commitish == $sha and .tag_name == $tag and (.assets | length == 6)' ../draft.json
+          for file in "${files[@]}"; do
+            asset=$(jq -r --arg file "$file" '.assets[] | select(.name == $file and .state == "uploaded") | .id' ../draft.json)
+            [[ $asset =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/releases/assets/$asset" -H 'Accept: application/octet-stream' > ../download
+            cmp "$file" ../download
+            echo "Verified $file"
+          done
+          gh api -X PATCH "$endpoint" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" | jq -e --arg sha "$SOURCE" '.object.sha == $sha'
