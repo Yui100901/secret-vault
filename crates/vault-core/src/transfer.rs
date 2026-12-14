@@ -111,23 +111,81 @@ impl Columns {
     }
 }
 
-pub(crate) fn parse_csv(bytes: &[u8]) -> Result<(Vec<Entry>, usize)> {
-    let mut reader = ReaderBuilder::new().from_reader(bytes);
-    let columns = Columns::parse(reader.headers().map_err(|_| Error::Invalid)?)?;
-    let mut entries = Vec::new();
-    let mut invalid = 0;
-    let mut row = StringRecord::new();
-    loop {
-        match reader.read_record(&mut row) {
-            Ok(false) => break,
-            Ok(true) => match columns.entry(&row) {
-                Ok(entry) => entries.push(entry),
-                Err(_) => invalid += 1,
-            },
-            Err(_) => invalid += 1,
-        }
+pub(crate) enum Csv {
+    Map(Vec<String>, usize),
+    Rows(Vec<Option<Entry>>),
+}
+
+pub(crate) fn read_csv(bytes: &[u8], mapping: Option<&[String]>) -> Result<Csv> {
+    if bytes.contains(&0) {
+        return Err(Error::Invalid);
     }
-    Ok((entries, invalid))
+    let mut reader = ReaderBuilder::new().from_reader(bytes);
+    let headers = reader.headers().map_err(|_| Error::Invalid)?;
+    if headers.is_empty() || headers.len() > 256 {
+        return Err(Error::Invalid);
+    }
+    let columns = if let Some(names) = mapping {
+        if names.len() != headers.len()
+            || names.iter().any(|n| {
+                !matches!(
+                    n.as_str(),
+                    "" | "name"
+                        | "url"
+                        | "username"
+                        | "password"
+                        | "email"
+                        | "phone"
+                        | "note"
+                        | "totp"
+                )
+            })
+        {
+            return Err(Error::Invalid);
+        }
+        Columns::parse(&StringRecord::from(names.to_vec()))?
+    } else if let Ok(c) = Columns::parse(headers) {
+        c
+    } else {
+        // Do not echo arbitrary cells from a file with no header into the UI.
+        let hints = headers
+            .iter()
+            .map(|h| {
+                match h.trim().to_ascii_lowercase().as_str() {
+                    "服务" | "名称" | "标题" | "name" | "title" => "name",
+                    "入口" | "网址" | "url" | "website" | "origin" => "url",
+                    "账号" | "用户名" | "username" | "login" => "username",
+                    "口令" | "密码" | "password" => "password",
+                    "邮箱" | "email" => "email",
+                    "电话" | "phone" => "phone",
+                    "说明" | "备注" | "note" | "notes" => "note",
+                    "otpauth" | "totp" => "totp",
+                    _ => "",
+                }
+                .to_string()
+            })
+            .collect();
+        let count = reader.records().count();
+        if count == 0 {
+            return Err(Error::Invalid);
+        }
+        return Ok(Csv::Map(hints, count));
+    };
+    Ok(Csv::Rows(
+        reader
+            .records()
+            .map(|r| r.ok().and_then(|row| columns.entry(&row).ok()))
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+pub(crate) fn parse_csv(bytes: &[u8]) -> Result<(Vec<Entry>, usize)> {
+    let Csv::Rows(rows) = read_csv(bytes, None)? else {
+        return Err(Error::Unsupported);
+    };
+    let skipped = rows.iter().filter(|r| r.is_none()).count();
+    Ok((rows.into_iter().flatten().collect(), skipped))
 }
 
 fn has_identity(entry: &Entry) -> bool {

@@ -255,6 +255,11 @@ async function exercise(page, child) {
       throw error
     }
     stage = operation + ' / complete operation'
+    if (file === csv) {
+      await page.bringToFront()
+      await modal.getByText(/预计新增 3 条，跳过 3 条/).waitFor()
+      await click('确认导入')
+    }
     await modal.waitFor({ state: 'detached', timeout: 45000 })
     await page.bringToFront()
     await page.getByRole('heading', { name: '我的账号' }).waitFor()

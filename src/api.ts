@@ -40,6 +40,14 @@ export interface Account extends Omit<Draft,'removeKeys'|'fieldEdits'|'clear'|'r
 export interface Layout { allIds: string[]; favoriteIds: string[]; allMode: Mode; favoritesMode: Mode }
 export interface State { version:string; entries: Account[]; layout: Layout }
 
+export interface ImportPreview {
+  token:string
+  mapping:string[]|null
+  total:number
+  added:number
+  issues:{row:number;reason:'invalid'|'duplicate'|'conflict'|'sameId'; target:string|null; earlier:number|null}[]
+}
+export type ImportResult = ImportPreview | {state:State; added:number; skipped:number}
 export type ErrorCode = keyof typeof zhCN.errors
 
 export class VaultError extends Error {
@@ -81,7 +89,9 @@ export const api = {
   copy: (id:string, field:string, master:string) => call<void>('copy',{ id, field, master }),
   totp: (id:string) => call<{ code:string; expiresAt:number }>('totp',{ id }),
   copyTotp: (id:string) => call<void>('copyTotp',{ id }),
-  importFile: (password?:string) => call<{state:State; added:number; skipped:number}>('importFile',{ password }),
+  importFile: (version:string,password?:string) => call<ImportResult>('importFile',{version,password}),
+  confirmImport: (token:string,mapping:string[]|null,keep:number[]) => call<ImportResult>('confirmImport',{token,mapping,keep}),
+  dismissImport: (token:string) => call<void>('dismissImport',{token}),
   exportFile: (version:string, format:Format, master:string, ids:string[], password?:string) =>
     call<void>('exportFile',{ version, format, master, password, ids }),
 }

@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 #[cfg(not(target_os = "android"))]
 use tauri_plugin_dialog::DialogExt;
-use vault_core::{Code, Draft, Error, ImportResult, Result, State, Vault};
+use vault_core::{Code, Draft, Error, ImportOutcome, Result, State, Vault};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_FILE: u64 = 64 * 1024 * 1024 + 77;
@@ -118,7 +118,16 @@ enum Request {
     CopyTotp {
         id: String,
     },
+    ConfirmImport {
+        token: String,
+        mapping: Option<Vec<String>>,
+        keep: Vec<usize>,
+    },
+    DismissImport {
+        token: String,
+    },
     ImportFile {
+        version: String,
         password: Option<Secret>,
     },
     ExportFile {
@@ -137,7 +146,7 @@ enum Reply {
     State(State),
     Revealed(vault_core::ViewGrant),
     Code(Code),
-    Imported(ImportResult),
+    Imported(ImportOutcome),
     Done,
 }
 
@@ -542,8 +551,8 @@ fn dispatch(
             browser::open(app, &url)?;
             return Ok(Reply::Done);
         }
-        Request::ImportFile { password } => {
-            bridge.require_open(epoch)?;
+        Request::ImportFile { version, password } => {
+            bridge.require_version(epoch, &version)?;
             #[cfg(target_os = "android")]
             let bytes = android::import_file(app, bridge, epoch)?;
             #[cfg(not(target_os = "android"))]
@@ -553,8 +562,10 @@ fn dispatch(
                 read_input(&path)?
             };
             return bridge.run(epoch, false, |v| {
-                v.import_checked(&bytes, password.as_deref(), || bridge.check(epoch))
-                    .map(Reply::Imported)
+                v.preview_import(&version, &bytes, password.as_deref(), || {
+                    bridge.check(epoch)
+                })
+                .map(Reply::Imported)
             });
         }
         Request::ExportFile {
@@ -600,6 +611,17 @@ fn dispatch(
             drop((master, password));
             v.lock();
             bridge.clear_clipboard(app, true);
+            Ok(Reply::Done)
+        }
+        Request::ConfirmImport {
+            token,
+            mapping,
+            keep,
+        } => v
+            .confirm_import(&token, mapping.as_deref(), &keep, || bridge.check(epoch))
+            .map(Reply::Imported),
+        Request::DismissImport { token } => {
+            v.dismiss_import(&token)?;
             Ok(Reply::Done)
         }
         Request::List => v.list().map(Reply::State),

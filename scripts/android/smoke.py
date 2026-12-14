@@ -269,6 +269,7 @@ def csv_import():
     press('导入账号')
     press('选择文件并导入')
     choose_document('BrowserAccounts')
+    press('确认导入')
     press('收藏 独立应用')
     nodes = wait_ui('取消收藏 独立应用')
     tap(next(n for n in nodes if label(n).startswith('独立应用')))

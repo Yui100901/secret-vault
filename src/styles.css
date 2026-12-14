@@ -450,3 +450,10 @@ button.star.marked { color: #c2830c }
 .saved-key span,.warning { overflow-wrap:anywhere }
 .struck { text-decoration:line-through; color:var(--danger) }
 .field-body div { white-space:pre-wrap }
+
+.scope { margin:12px 0 0; padding:0; border:0; min-inline-size:0; gap:8px }
+.scope-list { display:grid; gap:6px; max-height:min(34vh,300px); overflow:auto; min-width:0; overflow-wrap:anywhere }
+.scope-list small { display:block; margin-top:3px }
+.scope-list .check-line { padding:8px 2px; cursor:pointer }
+.scope-list input { flex:none }
+.field-card summary { cursor:pointer; color:var(--accent); font-weight:600 }

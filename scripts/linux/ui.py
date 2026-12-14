@@ -78,6 +78,8 @@ def native_file(path):
                        timeout=8, check=True)
         time.sleep(.5)
         subprocess.run(['xdotool', 'key', 'Return'], timeout=5, check=True)
+    if path.suffix == '.csv':
+        click('dialog [data-review="yes"]')
     wait(lambda: js("return !document.querySelector('dialog[open]') || !!document.querySelector('dialog [role=alert]')"),
          'GTK file selection')
     if js("return !!document.querySelector('dialog[open]')"):

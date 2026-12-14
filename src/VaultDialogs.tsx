@@ -1,7 +1,8 @@
 import { SecretInput, customEdits, exactValue, useCustomFields } from './FieldEditor'
-import { useRef, useState } from 'react'
+import { ExportScope, ReviewRows } from './TransferReview'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, FileLock2, Plus, X } from 'lucide-react'
-import { api, VaultError, type Account, type Draft, type Format, type State } from './api'
+import { api, VaultError, type Account, type Draft, type Format, type State, type ImportPreview } from './api'
 import { useLanguage } from './i18n'
 import { accountName, MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 
@@ -289,9 +290,19 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
   const [review]=useState(version)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
-  const [scope]=useState(()=>account?[account.id]:accounts.map(a=>a.id))
+  const [plan,setPlan]=useState<ImportPreview>()
+  const [mapping,setMapping]=useState<string[]>([])
+  const [keep,setKeep]=useState<number[]>([])
+  useEffect(()=>()=>{
+    if(plan) void api.dismissImport(plan.token).catch(()=>{})
+  },[plan])
+  const [scope,setScope]=useState(()=>account?[account.id]:accounts.map(a=>a.id))
   const [format, setFormat] = useState<Format>('encrypted')
-  const title = exporting ? account ? t.exportCurrent : t.exportAll : t.importAccounts
+  const selected=accounts.filter(a=>scope.includes(a.id))
+  const noUrl=selected.filter(a=>!a.urls.length).length
+  const noPassword=selected.filter(a=>a.urls.length&&!a.hasPassword).length
+  const eligible=selected.length-(format==='csv'?noUrl+noPassword:0)
+  const title = plan?t.inspect:exporting ? account ? t.exportCurrent : t.exportAll : t.importAccounts
   return <Modal title={title} busy={busy} onClose={cancel}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
@@ -309,8 +320,15 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
             await api.exportFile(review,format,master,scope,password || undefined)
             done(format === 'encrypted' ? t.exportedBackup : t.exportedPlain)
           } else {
-            const result = await api.importFile(password || undefined)
-            commit(result.state, t.imported(result.added, result.skipped))
+            const result = plan
+              ? await api.confirmImport(plan.token,plan.mapping?mapping:null,keep)
+              : await api.importFile(review,password || undefined)
+            if ('token' in result) {
+              setPlan(result)
+              setKeep([])
+              setMapping(result.mapping??[])
+              form.scrollTop=0
+            } else commit(result.state, t.imported(result.added, result.skipped))
           }
         } finally {
           picking(false)
@@ -326,6 +344,11 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
             <option value="csv">{t.csv}</option>
           </select>
         </label>
+        {!account && <ExportScope accounts={accounts} scope={scope} setScope={setScope} busy={busy}/>}
+        {format==='csv' && <div className="stack">
+          <strong>{t.csvEstimate(eligible,noUrl,noPassword)}</strong><small>{t.csvLimits}</small>
+        </div>}
+        {!eligible && <p className="warning">{t.checkScope}</p>}
         {format === 'encrypted'
           ? <>
             <p className="muted">{t.backupHelp}</p>
@@ -338,7 +361,7 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
           </p>}
         <small>{t.newFilename}</small>
         <MasterInput label={t.verifyCurrent} />
-      </> : <>
+      </> : plan ? <ReviewRows {...{plan,accounts,keep,setKeep,mapping,setMapping,busy}}/> : <>
         <div className="row"><FileLock2 size={20}/><strong>{t.localOnly}</strong></div>
         <p>{t.formats}</p>
         <label>{t.importPassword}
@@ -349,9 +372,9 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
       <Notice code={error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={cancel}>{t.cancel}</button>
-        <button className="primary" disabled={busy}>
+        <button className="primary" data-review={plan?"yes":undefined} disabled={busy||(exporting&&!eligible)}>
           {exporting ? <ArrowDownToLine size={16}/> : <ArrowUpFromLine size={16}/>}
-          {busy ? t.working : exporting ? t.verifyExport : t.chooseImport}
+          {busy ? t.working : exporting ? t.verifyExport : plan?.mapping?t.checkMapping:plan?t.confirmImport:t.chooseImport}
         </button>
       </div>
     </form>
