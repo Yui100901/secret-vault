@@ -83,11 +83,18 @@ mod store;
 mod otp;
 mod transfer;
 
+data!(FieldEdit {
+    label: String,
+    value: String,
+    sensitive: bool,
+    remove: bool
+});
+
 data!(Draft {
     name:String, aliases:Vec<String>, urls:Vec<String>, username:String, email:String,
     phone:String, note:String, password:String, keys:Vec<KeyValue>, totp:String,
     backup_codes:Vec<String>, sensitive_note:String,
-    ; login_links:Vec<LoginLink>, remove_backups:Vec<usize>
+    ; login_links:Vec<LoginLink>, remove_backups:Vec<usize>, clear:Vec<String>, remove_keys:Vec<usize>, field_edits:Vec<FieldEdit>
 });
 
 /// Public projection. Never return a decrypted Entry to a webview.
@@ -108,6 +115,7 @@ pub struct Account {
     pub key_labels: Vec<String>,
     pub backup_count: usize,
     pub login_links: Vec<LoginLink>,
+    pub fields: Vec<Field>,
     pub sensitive_fields: Vec<(usize, String)>,
     pub updated_at: String,
 }

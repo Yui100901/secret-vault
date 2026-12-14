@@ -10,6 +10,9 @@ export interface Grant { token: string; expiresAt: number; values: [string,strin
 export interface Draft {
   loginLinks: LoginLink[]
   removeBackups: number[]
+  removeKeys: number[]
+  clear: string[]
+  fieldEdits: {label:string; value:string; sensitive:boolean; remove:boolean}[]
   name: string
   aliases: string[]
   urls: string[]
@@ -23,13 +26,14 @@ export interface Draft {
   backupCodes: string[]
   sensitiveNote: string
 }
-export interface Account extends Omit<Draft,'removeBackups'|'password'|'keys'|'totp'|'backupCodes'|'sensitiveNote'> {
+export interface Account extends Omit<Draft,'removeKeys'|'fieldEdits'|'clear'|'removeBackups'|'password'|'keys'|'totp'|'backupCodes'|'sensitiveNote'> {
   id: string
   hasPassword: boolean
   hasTotp: boolean
   hasSensitiveNote: boolean
   keyLabels: string[]
   backupCount: number
+  fields: {label:string; value:string; sensitive:boolean}[]
   sensitiveFields: [number,string][]
   updatedAt: string
 }

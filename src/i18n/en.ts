@@ -1,6 +1,13 @@
 import type { Messages } from './zh-CN'
 
 export const en: Messages = {
+  customFields: 'Custom fields',
+  fieldLabel: 'Field name', fieldValue: 'Value', confidential: 'Sensitive',
+  addField: 'Add custom field', removePending: 'Remove on save',
+  removeSaved: (label:string) => 'Remove saved ' + label,
+  undoRemove: (label:string) => 'Undo removal of ' + label,
+  declassify: 'This value will be visible on unlock. Verify your master password even if you keep the current value.',
+  replaceKeys: 'Entering new keys replaces all saved keys. Remove the new rows to delete individual keys.',
   // Common
   languageName: 'English',
   switchTo: 'Switch to English',
@@ -250,7 +257,7 @@ export const en: Messages = {
     MASTER_MISMATCH: 'Master passwords do not match.',
     SHORT_NEW_MASTER: 'Use at least 8 characters for your new master password.',
     NEW_MASTER_MISMATCH: 'New master passwords do not match.',
-    INCOMPLETE_KEY: 'Enter a name and value for each key.',
+    INCOMPLETE_KEY: 'Enter a name and value for each key and custom field.',
     PROVIDER_REQUIRED: 'Enter the sign-in provider.',
     DUPLICATE_LOGIN: 'Duplicate sign-in method. Check the provider and linked account.',
     CODES_REQUIRED: 'Enter new backup codes or cancel the replacement.',

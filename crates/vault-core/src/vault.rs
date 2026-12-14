@@ -15,6 +15,7 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
+mod edit;
 mod view;
 pub use view::ViewGrant;
 
@@ -232,44 +233,8 @@ impl Vault {
                 }
             }
         }
-        let deleting = !draft.remove_backups.is_empty();
-        let mut remaining = Vec::new();
         let old = id.map(|id| session.entry(id)).transpose()?;
-        if deleting && (old.is_none() || !draft.backup_codes.is_empty()) {
-            return Err(Error::Invalid);
-        }
-        if let Some(e) = &old {
-            let replacing = (!draft.password.is_empty() && e.password.is_some())
-                || (!draft.totp.is_empty() && e.totp.is_some())
-                || (!draft.sensitive_note.is_empty() && e.sensitive_note.is_some())
-                || (!draft.keys.is_empty() && !e.keys.is_empty())
-                || (!draft.backup_codes.is_empty() && !e.backup_codes.is_empty());
-            if replacing || deleting {
-                let secret = crypto::verify(&session.snapshot.header, master.ok_or(Error::Auth)?)?;
-                if deleting {
-                    let removed: HashSet<_> = draft.remove_backups.iter().copied().collect();
-                    if removed.len() != draft.remove_backups.len()
-                        || removed.iter().any(|&i| i >= e.backup_codes.len())
-                    {
-                        return Err(Error::Invalid);
-                    }
-                    // The original row number is authenticated. Reseal survivors at their
-                    // new positions in the same commit, preserving their original usedAt.
-                    for (i, code) in e.backup_codes.iter().enumerate() {
-                        if !removed.contains(&i) {
-                            remaining.push(BackupCode {
-                                value: session.codec().reveal(
-                                    e,
-                                    &format!("backup:{i}"),
-                                    &secret,
-                                )?,
-                                used_at: code.used_at.clone(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
+        let edits = edit::prepare(session, old.as_ref(), &mut draft, master)?;
         let now = timestamp()?;
         let mut e = Entry {
             id: match id {
@@ -295,8 +260,8 @@ impl Vault {
             sensitive_note: (!draft.sensitive_note.is_empty())
                 .then(|| take(&mut draft.sensitive_note)),
             login_links: take(&mut draft.login_links),
-            backup_codes: if deleting {
-                remaining
+            backup_codes: if !draft.remove_backups.is_empty() {
+                edits.codes
             } else {
                 take(&mut draft.backup_codes)
                     .into_iter()
@@ -306,38 +271,36 @@ impl Vault {
                     })
                     .collect()
             },
-            fields: Vec::new(),
+            fields: edits.fields,
         };
         let retained = old.as_ref().is_some_and(|o| {
-            o.password.is_some()
-                || o.totp.is_some()
-                || o.sensitive_note.is_some()
-                || (!deleting && !o.backup_codes.is_empty())
-                || !o.keys.is_empty()
-                || !o.fields.is_empty()
+            (!edits.clear_password && o.password.is_some())
+                || (!edits.clear_totp && o.totp.is_some())
+                || (!edits.clear_note && o.sensitive_note.is_some())
+                || (draft.remove_backups.is_empty() && !o.backup_codes.is_empty())
+                || (draft.remove_keys.is_empty() && !o.keys.is_empty())
         });
         transfer::validate_edit(&e, retained)?;
         let codec = session.codec();
-        codec.seal_fields(&mut e)?;
+        codec.seal_changes(&mut e, &edits.retained)?;
         let mut next = session.snapshot.clone();
         let mut layout = None;
         if let Some(mut old) = old {
-            if e.password.is_none() {
+            if !edits.clear_password && e.password.is_none() {
                 e.password = old.password.take();
             }
-            if e.totp.is_none() {
+            if !edits.clear_totp && e.totp.is_none() {
                 e.totp = old.totp.take();
             }
-            if e.sensitive_note.is_none() {
+            if !edits.clear_note && e.sensitive_note.is_none() {
                 e.sensitive_note = old.sensitive_note.take();
             }
-            if e.keys.is_empty() {
+            if draft.remove_keys.is_empty() && e.keys.is_empty() {
                 e.keys = take(&mut old.keys);
             }
-            if !deleting && e.backup_codes.is_empty() {
+            if draft.remove_backups.is_empty() && e.backup_codes.is_empty() {
                 e.backup_codes = take(&mut old.backup_codes);
             }
-            e.fields = take(&mut old.fields);
         } else {
             let mut updated = codec.layout(&next)?;
             updated.all_ids.push(e.id.clone());
@@ -414,6 +377,12 @@ impl Vault {
             "username" => Ok(e.username.clone()),
             "email" => Ok(e.email.clone()),
             "phone" => Ok(e.phone.clone()),
+            _ if field.starts_with("plain:") => e
+                .fields
+                .get(index(field, "plain:")?)
+                .filter(|f| !f.sensitive)
+                .map(|f| f.value.clone())
+                .ok_or(Error::Invalid),
             _ if field.starts_with("url:") => e
                 .urls
                 .get(index(field, "url:")?)

@@ -1,3 +1,4 @@
+import { SecretInput, customEdits, exactValue, useCustomFields } from './FieldEditor'
 import { useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, FileLock2, Plus, X } from 'lucide-react'
 import { api, VaultError, type Account, type Draft, type Format, type State } from './api'
@@ -51,11 +52,11 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
   const get = (key: string) => String(data.get(key) ?? '')
   const keys = keyIds.map(id => ({
     label: get('keyLabel' + id).trim(),
-    value: get('keyValue' + id),
+    value: exactValue(form,'keyValue' + id),
   })).filter(k => k.label || k.value)
   if (keys.some(k => !k.label || !k.value)) throw new VaultError('INCOMPLETE_KEY')
   return {
-    loginLinks: [], removeBackups: [],
+    loginLinks: [], removeBackups: [], removeKeys: [], clear: [], fieldEdits: [],
     name: get('name').trim(),
     aliases: lines(get('aliases')),
     urls: lines(get('urls')),
@@ -63,7 +64,7 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
     email: get('email').trim(),
     phone: get('phone').trim(),
     note: get('note'),
-    password: get('password'),
+    password: exactValue(form,'password'),
     keys,
     totp: get('totp').trim(),
     backupCodes: lines(get('backupCodes')),
@@ -73,6 +74,15 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
 
 export function EditAccount({ account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
   const { t } = useLanguage()
+  const custom=useCustomFields(account)
+  const [clear,setClear]=useState<string[]>([])
+  const [removedKeys,setRemovedKeys]=useState<number[]>([])
+  function clearButton(field:string,label:string) {
+    const pending=clear.includes(field)
+    return <button type="button" className={pending?'':'ghost danger'}
+      onClick={()=>setClear(pending?clear.filter(f=>f!==field):[...clear,field])}>
+      {pending?t.undoRemove(label):t.removeSaved(label)}</button>
+  }
   const [links, setLinks] = useState(account?.loginLinks ?? [])
   const [removed, setRemoved] = useState<number[]>([])
   const [replace, setReplace] = useState(!account?.backupCount)
@@ -92,7 +102,7 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
   const [confirm, setConfirm] = useState(false)
   const edit = !!account
   const changes = (draft: Draft) => !!account && !!(
-    draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && draft.totp) ||
+    draft.clear.length || draft.removeKeys.length || draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && draft.totp) ||
     (account.hasSensitiveNote && draft.sensitiveNote) || (account.backupCount && draft.backupCodes.length) ||
     (account.keyLabels.length && draft.keys.length)
   )
@@ -113,9 +123,13 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
             seen.add(key)
           }
           if (replace && count && !draft.backupCodes.length) throw new VaultError('CODES_REQUIRED')
+          const {edits,verify}=customEdits(form,custom.rows,account)
+          draft.fieldEdits=edits
+          draft.clear=clear
+          draft.removeKeys=removedKeys
           draft.removeBackups = removed
           preview.clear()
-          if (changes(draft) && !master) {
+          if ((verify || changes(draft)) && !master) {
             setConfirm(true)
             window.requestAnimationFrame(() => form.querySelector<HTMLInputElement>('[name=master]')?.focus())
             return
@@ -127,8 +141,9 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
       <label>{t.accountName}<input name="name" data-initial="" placeholder={t.nameHint} defaultValue={account?.name} /></label>
       <div className="form-pair">
         <label>{t.username}<input name="username" defaultValue={account?.username} /></label>
-        <label>{account?.hasPassword ? t.replacePassword : t.password}<input type="password" data-sensitive="" name="password"
-          autoComplete="off" placeholder={account?.hasPassword ? t.keepPassword : t.enterPassword} /></label>
+        <div><label>{account?.hasPassword ? t.replacePassword : t.password}
+          <SecretInput name="password" disabled={clear.includes('password')} placeholder={account?.hasPassword ? t.keepPassword : t.enterPassword} /></label>
+          {account?.hasPassword && clearButton('password',t.password)}</div>
       </div>
       <div className="form-pair">
         <label>{t.email}<input name="email" inputMode="email" defaultValue={account?.email} /></label>
@@ -148,22 +163,36 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
           : t.secretsHelp}</p>
       </div>
       <div className="stack">
-        {account && account.keyLabels.length > 0 && <p className="muted">{t.existingKeys} · {account.keyLabels.join(t.separator)}</p>}
+        {account && account.keyLabels.length > 0 && <>
+          <h3>{t.existingKeys}</h3>
+          {account.keyLabels.map((label,i)=>{
+            const pending=removedKeys.includes(i)
+            return <div className="row between saved-key" key={i}>
+              <span className={pending?'struck':''}>{i+1} · {label}</span>
+              <button type="button" disabled={keys.length>0}
+                aria-label={pending?t.undoRemove(label+' '+(i+1)):t.removeSaved(label+' '+(i+1))}
+                onClick={()=>setRemovedKeys(pending?removedKeys.filter(x=>x!==i):[...removedKeys,i])}>
+                {pending?t.undo:t.delete}</button>
+            </div>
+          })}
+          {!!keys.length && <p className="warning">{t.replaceKeys}</p>}
+        </>}
         {keys.map((k, i) => <div className="row key-row" key={k}>
           <label>{t.key} {i + 1}<input name={'keyLabel' + k} placeholder={t.keyName} /></label>
-          <label>{t.keyValue}<input name={'keyValue' + k} type="password" autoComplete="off" data-sensitive="" /></label>
+          <label>{t.keyValue}<SecretInput name={'keyValue' + k} /></label>
           <button type="button" className="icon" aria-label={t.removeKey + ' ' + (i + 1)}
             onClick={() => setKeys(current => current.filter(id => id !== k))}><X size={16}/></button>
         </div>)}
-        <button type="button" className="add-key" onClick={() => {
+        <button type="button" className="add-key" disabled={removedKeys.length>0} onClick={() => {
           const id = next.current++
           setKeys(current => [...current, id])
         }}><Plus size={16} />{t.addKey}</button>
       </div>
       <label>{t.totpSecret}
-        <input type="password" name="totp" data-sensitive="" autoComplete="off"
+        <input type="password" name="totp" disabled={clear.includes('totp')} data-sensitive="" autoComplete="off"
           placeholder={account?.hasTotp ? t.keepSecret : t.totpHint} />
       </label>
+      {account?.hasTotp && clearButton('totp',t.totpSecret)}
       {count > 0 && <section className="stack backup-editor">
         <div className="row between">
           <h3>{t.backupCount(count)}</h3>
@@ -206,9 +235,15 @@ export function EditAccount({ account, accounts, cancel, commit }: BaseProps & {
       </section>}
       {replace && <label>{count ? t.newCodes : t.backupCodes}<textarea name="backupCodes" data-sensitive="" rows={2}
         placeholder={t.codesHint} /></label>}
-      <label>{t.privateNote}<textarea name="sensitiveNote" data-sensitive="" rows={2}
+      <label>{t.privateNote}<textarea name="sensitiveNote" disabled={clear.includes('sensitiveNote')} data-sensitive="" rows={2}
         placeholder={account?.hasSensitiveNote ? t.keepPrivateNote : t.privateHint} /></label>
-      {confirm && <div className="stack callout"><p>{clearing ? t.verifyClear : t.verifyChanges}</p><MasterInput /></div>}
+      {account?.hasSensitiveNote && clearButton('sensitiveNote',t.privateNote)}
+      {custom.editor}
+      {confirm && <div className="stack callout">
+        {(!!clear.length || !!removedKeys.length || custom.rows.some(r=>r.remove)) &&
+          <p className="warning">{t.removePending} {[...clear.map(f=>f==='password'?t.password:f==='totp'?t.totpSecret:t.privateNote),
+          ...removedKeys.map(i=>account!.keyLabels[i]+' ('+(i+1)+')'),...custom.rows.filter(r=>r.remove).map(r=>r.label)].join(t.separator)}</p>}
+        <p>{clearing ? t.verifyClear : t.verifyChanges}</p><MasterInput /></div>}
       <Notice code={error} />
       <div className="actions">
         <button type="button" onClick={cancel} disabled={busy}>{t.cancel}</button>

@@ -32,6 +32,9 @@ fn account() -> Draft {
         sensitive_note: PRIVATE.into(),
         login_links: vec![],
         remove_backups: vec![],
+        clear: vec![],
+        remove_keys: vec![],
+        field_edits: vec![],
     }
 }
 
@@ -579,5 +582,81 @@ fn opening_website_resolves_only_a_stored_web_address() -> Result<()> {
     }
     v.lock();
     assert_eq!(v.website(&id, 0), Err(Error::Locked));
+    Ok(())
+}
+
+#[test]
+fn remove_and_reseal_indexed_fields_without_losing_values() -> Result<()> {
+    use vault_core::FieldEdit;
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("fields"))?;
+    v.create(MASTER)?;
+    let field = |name: &str, value: &str, sensitive, remove| FieldEdit {
+        label: name.into(),
+        value: value.into(),
+        sensitive,
+        remove,
+    };
+    let mut draft = account();
+    let multiline = "  0004\n\n 003\r\n ";
+    draft.password = multiline.into();
+    draft.keys = ["first", "middle", multiline]
+        .map(|value| KeyValue {
+            label: "same".into(),
+            value: value.into(),
+        })
+        .to_vec();
+    draft.field_edits = vec![
+        field("first", "ordinary", false, false),
+        field("two", TOKEN, true, false),
+        field("three", PRIVATE, true, false),
+    ];
+    let state = v.save(draft, None, None)?;
+    let id = &state.layout.all_ids[0];
+    assert_eq!(v.reveal(id, "password", MASTER)?, multiline);
+    assert_eq!(v.reveal(id, "plain:0", "")?, "ordinary");
+    assert!(v.reveal(id, "plain:1", "").is_err());
+    excludes(
+        &serde_json::to_vec(&state).unwrap(),
+        &[TOKEN, PRIVATE, multiline],
+    );
+    let mut change = Draft::default();
+    change.name = "saved".into();
+    change.remove_keys = vec![1];
+    change.clear = vec!["password".into(), "totp".into(), "sensitiveNote".into()];
+    change.field_edits = vec![
+        field("first", "", false, true),
+        field("two", "", true, false),
+        field("now visible", "", false, false),
+    ];
+    v.show(id, "all", MASTER)?;
+    for master in [None, Some(WRONG)] {
+        assert!(v.save(change.clone(), Some(id), master).is_err());
+    }
+    for positions in [vec![1, 1], vec![3]] {
+        let mut invalid = change.clone();
+        invalid.remove_keys = positions;
+        assert!(v.save(invalid, Some(id), Some(MASTER)).is_err());
+    }
+    let mut invalid = change.clone();
+    invalid.password = "conflicting".into();
+    assert!(v.save(invalid, Some(id), Some(MASTER)).is_err());
+    v.save(change, Some(id), Some(MASTER))?;
+    v.lock();
+    let state = v.unlock(MASTER)?;
+    let a = &state.entries[0];
+    assert!(!a.has_password && !a.has_totp && !a.has_sensitive_note);
+    assert!(v.totp(id).is_err());
+    assert_eq!(v.reveal(id, "field:0", MASTER)?, TOKEN);
+    assert_eq!(v.reveal(id, "plain:1", "")?, PRIVATE);
+    assert_eq!(v.reveal(id, "key:0", MASTER)?, "first");
+    assert_eq!(v.reveal(id, "key:1", MASTER)?, multiline);
+    let backup = v.export("encrypted", MASTER, Some(WRONG), None)?;
+    let mut dest = Vault::open(&dir.path().join("dest"))?;
+    dest.create(MASTER)?;
+    let result = dest.import(&backup, Some(WRONG))?;
+    let copied = &result.state.layout.all_ids[0];
+    assert_eq!(dest.reveal(copied, "key:1", MASTER)?, multiline);
+    assert_eq!(dest.reveal(copied, "field:0", MASTER)?, TOKEN);
     Ok(())
 }
