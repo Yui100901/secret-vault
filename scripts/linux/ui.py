@@ -105,6 +105,10 @@ def exercise():
     native_file(fixtures / 'transfer/all.json')
     wait(lambda: js("return document.querySelectorAll('.select-entry').length === 3"), 'JSON import')
     print('PASS native JSON import')
+    for pos in (1, 2):
+        click('button[aria-label^="打开网址 ' + str(pos) + ' "]')
+        wait((home / ('opened-' + str(pos))).exists, 'default browser URL ' + str(pos))
+    print('PASS both URLs through native xdg-open with isolated browser handler')
     copy_totp()
     print('PASS native clipboard and TOTP')
     click('button[aria-label="查看密码"]')
@@ -152,7 +156,17 @@ def exercise():
     print('PASS native encrypted export, private file mode and preserved clipboard')
 
 
-environment = {**os.environ, 'TAURI_WEBVIEW_AUTOMATION': 'true'}
+browser = home / 'browser'
+browser.write_text("""#!/bin/sh
+case "$1" in
+    https://mail.example.test/) touch "$HOME/opened-1" ;;
+    https://accounts.example.test/profile) touch "$HOME/opened-2" ;;
+    *) exit 1 ;;
+esac
+""")
+browser.chmod(0o700)
+environment = {**os.environ, 'TAURI_WEBVIEW_AUTOMATION': 'true', 'BROWSER': str(browser),
+               'XDG_CURRENT_DESKTOP': 'X-Generic'}
 if wayland:
     environment['GTK3_MODULES'] = str(home / 'chooser.so')
 with subprocess.Popen(['WebKitWebDriver', '--host=127.0.0.1', '--port=' + str(port)],

@@ -40,6 +40,14 @@ impl From<&Entry> for Account {
             has_sensitive_note: e.sensitive_note.is_some(),
             key_labels: e.keys.iter().map(|k| k.label.clone()).collect(),
             backup_count: e.backup_codes.len(),
+            login_links: e.login_links.clone(),
+            sensitive_fields: e
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.sensitive)
+                .map(|(i, f)| (i, f.label.clone()))
+                .collect(),
             updated_at: e.updated_at.clone(),
         }
     }
@@ -141,6 +149,10 @@ impl Codec<'_> {
             "password" => e.password.as_deref(),
             "totp" => e.totp.as_ref().map(|t| t.secret.as_str()),
             "sensitiveNote" => e.sensitive_note.as_deref(),
+            _ if field.starts_with("backup:") => e
+                .backup_codes
+                .get(index(field, "backup:")?)
+                .map(|code| code.value.as_str()),
             "backupCodes" if !e.backup_codes.is_empty() => {
                 let mut result = Zeroizing::new(String::new());
                 for (i, code) in e.backup_codes.iter().enumerate() {

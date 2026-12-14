@@ -15,6 +15,23 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
+mod view;
+pub use view::ViewGrant;
+
+// Import/export must never bind an ID to an unrelated record already in the target vault.
+fn detach_links(entry: &mut Entry, keep: impl Fn(&str) -> bool) -> bool {
+    let mut changed = false;
+    let mut pending = HashSet::new();
+    entry.login_links.retain_mut(|link| {
+        if link.account_id.as_deref().is_some_and(|id| !keep(id)) {
+            link.account_id = None;
+            changed = true;
+        }
+        link.account_id.is_some() || pending.insert(link.provider.to_lowercase())
+    });
+    changed
+}
+
 const IDLE: Duration = Duration::from_secs(300);
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
@@ -28,6 +45,7 @@ struct Session {
     snapshot: Snapshot,
     daily: Daily,
     last: Instant,
+    view: Option<view::Access>,
 }
 
 fn timestamp() -> Result<String> {
@@ -106,6 +124,14 @@ impl Vault {
         }
     }
     fn expire(&mut self) {
+        if let Some(s) = &mut self.active {
+            if s.view
+                .as_ref()
+                .is_some_and(|grant| !grant.valid(&s.snapshot))
+            {
+                s.view = None;
+            }
+        }
         if self
             .active
             .as_ref()
@@ -148,6 +174,7 @@ impl Vault {
             daily,
             snapshot,
             last: Instant::now(),
+            view: None,
         });
         self.list()
     }
@@ -159,6 +186,7 @@ impl Vault {
             daily,
             snapshot,
             last: Instant::now(),
+            view: None,
         };
         let state = session.state(&session.snapshot)?;
         self.active = Some(session);
@@ -197,15 +225,49 @@ impl Vault {
         master: Option<&str>,
     ) -> Result<State> {
         let session = self.session()?;
+        for link in &draft.login_links {
+            if let Some(target) = &link.account_id {
+                if !session.snapshot.entries.contains_key(&key(target)?) {
+                    return Err(Error::Invalid);
+                }
+            }
+        }
+        let deleting = !draft.remove_backups.is_empty();
+        let mut remaining = Vec::new();
         let old = id.map(|id| session.entry(id)).transpose()?;
+        if deleting && (old.is_none() || !draft.backup_codes.is_empty()) {
+            return Err(Error::Invalid);
+        }
         if let Some(e) = &old {
             let replacing = (!draft.password.is_empty() && e.password.is_some())
                 || (!draft.totp.is_empty() && e.totp.is_some())
                 || (!draft.sensitive_note.is_empty() && e.sensitive_note.is_some())
                 || (!draft.keys.is_empty() && !e.keys.is_empty())
                 || (!draft.backup_codes.is_empty() && !e.backup_codes.is_empty());
-            if replacing {
-                crypto::verify(&session.snapshot.header, master.ok_or(Error::Auth)?)?;
+            if replacing || deleting {
+                let secret = crypto::verify(&session.snapshot.header, master.ok_or(Error::Auth)?)?;
+                if deleting {
+                    let removed: HashSet<_> = draft.remove_backups.iter().copied().collect();
+                    if removed.len() != draft.remove_backups.len()
+                        || removed.iter().any(|&i| i >= e.backup_codes.len())
+                    {
+                        return Err(Error::Invalid);
+                    }
+                    // The original row number is authenticated. Reseal survivors at their
+                    // new positions in the same commit, preserving their original usedAt.
+                    for (i, code) in e.backup_codes.iter().enumerate() {
+                        if !removed.contains(&i) {
+                            remaining.push(BackupCode {
+                                value: session.codec().reveal(
+                                    e,
+                                    &format!("backup:{i}"),
+                                    &secret,
+                                )?,
+                                used_at: code.used_at.clone(),
+                            });
+                        }
+                    }
+                }
             }
         }
         let now = timestamp()?;
@@ -232,20 +294,25 @@ impl Vault {
                 .transpose()?,
             sensitive_note: (!draft.sensitive_note.is_empty())
                 .then(|| take(&mut draft.sensitive_note)),
-            backup_codes: take(&mut draft.backup_codes)
-                .into_iter()
-                .map(|value| BackupCode {
-                    value,
-                    used_at: None,
-                })
-                .collect(),
+            login_links: take(&mut draft.login_links),
+            backup_codes: if deleting {
+                remaining
+            } else {
+                take(&mut draft.backup_codes)
+                    .into_iter()
+                    .map(|value| BackupCode {
+                        value,
+                        used_at: None,
+                    })
+                    .collect()
+            },
             fields: Vec::new(),
         };
         let retained = old.as_ref().is_some_and(|o| {
             o.password.is_some()
                 || o.totp.is_some()
                 || o.sensitive_note.is_some()
-                || !o.backup_codes.is_empty()
+                || (!deleting && !o.backup_codes.is_empty())
                 || !o.keys.is_empty()
                 || !o.fields.is_empty()
         });
@@ -267,7 +334,7 @@ impl Vault {
             if e.keys.is_empty() {
                 e.keys = take(&mut old.keys);
             }
-            if e.backup_codes.is_empty() {
+            if !deleting && e.backup_codes.is_empty() {
                 e.backup_codes = take(&mut old.backup_codes);
             }
             e.fields = take(&mut old.fields);
@@ -287,6 +354,13 @@ impl Vault {
         let mut layout = s.codec().layout(&next)?;
         layout.favorite_ids.retain(|x| x != id);
         layout.all_ids.retain(|x| x != id);
+        for other in &layout.all_ids {
+            let mut e = s.entry(other)?;
+            if detach_links(&mut e, |target| target != id) {
+                e.updated_at = timestamp()?;
+                s.codec().write(&mut next, &e)?;
+            }
+        }
         self.commit(next, Some(layout))
     }
     fn update_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<()>) -> Result<State> {
@@ -328,6 +402,10 @@ impl Vault {
             *mode = "manual".into();
             Ok(())
         })
+    }
+    pub fn website(&mut self, id: &str, position: usize) -> Result<String> {
+        let entry = self.session()?.entry(id)?;
+        transfer::browser_url(entry.urls.get(position).ok_or(Error::Invalid)?)
     }
     pub fn reveal(&mut self, id: &str, field: &str, master: &str) -> Result<String> {
         let s = self.session()?;
@@ -397,6 +475,11 @@ impl Vault {
                 }
                 e.password = Some(codec.reveal(&e, "password", &secret)?);
             } else {
+                if ids.is_some() {
+                    detach_links(&mut e, |target| {
+                        layout.all_ids.iter().any(|item| item == target)
+                    });
+                }
                 codec.open_fields(&mut e, &secret)?;
             }
             entries.push(e);
@@ -407,7 +490,11 @@ impl Vault {
         } else {
             let doc = Transfer {
                 format: "personal-vault".into(),
-                version: 1,
+                version: if entries.iter().any(|e| !e.login_links.is_empty()) {
+                    2
+                } else {
+                    1
+                },
                 exported_at: timestamp()?,
                 layout,
                 entries,
@@ -448,6 +535,7 @@ impl Vault {
             .collect::<Result<Vec<_>>>()?;
         let mut added = HashSet::new();
         let mut csv_ids = Vec::new();
+        let mut accepted = Vec::new();
         let now = timestamp()?;
         for mut entry in entries {
             check()?;
@@ -466,12 +554,19 @@ impl Vault {
             if next.entries.contains_key(&key(&entry.id)?) {
                 return Err(Error::Conflict);
             }
+            if !added.insert(entry.id.clone()) {
+                return Err(Error::Conflict);
+            }
+            if source.is_none() {
+                known.push(entry.clone());
+            }
+            accepted.push(entry);
+        }
+        for mut entry in accepted {
+            check()?;
+            detach_links(&mut entry, |target| added.contains(target));
             codec.seal_fields(&mut entry)?;
             codec.write(&mut next, &entry)?;
-            added.insert(entry.id.clone());
-            if source.is_none() {
-                known.push(entry);
-            }
         }
         if let Some(source) = source {
             if layout.all_ids.is_empty() {

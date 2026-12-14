@@ -35,7 +35,8 @@ fn validate_layout(layout: &Layout, entries: &[Entry]) -> Result<()> {
 
 pub(crate) fn parse_json(data: &[u8]) -> Result<Transfer> {
     let document: Transfer = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
-    if document.format != "personal-vault" || document.version != 1 {
+    let linked = document.entries.iter().any(|e| !e.login_links.is_empty());
+    if document.format != "personal-vault" || document.version != if linked { 2 } else { 1 } {
         return Err(Error::Unsupported);
     }
 
@@ -160,6 +161,39 @@ fn site(value: &str) -> Result<Url> {
     Ok(url)
 }
 
+// Validate the actual stored URL before handing it to the OS. A legacy entry can
+// contain non-web schemes, but those must never launch a local handler.
+pub(crate) fn browser_url(raw: &str) -> Result<String> {
+    let text = raw.trim();
+    if text.contains(['\\', '\r', '\n', '\t']) || text.starts_with('/') || text.is_empty() {
+        return Err(Error::Invalid);
+    }
+    let authority = text
+        .split_once("://")
+        .map_or(text, |(_, tail)| tail)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(Error::Invalid);
+    }
+    if !text.contains("://") {
+        if let Some((host, port)) = authority.rsplit_once(':') {
+            if !authority.ends_with(']')
+                && (port.parse::<u16>().is_err()
+                    || !(host.contains('.') || host == "localhost" || host.ends_with(']')))
+            {
+                return Err(Error::Invalid);
+            }
+        }
+    }
+    let url = site(text)?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() {
+        return Err(Error::Invalid);
+    }
+    Ok(url.into())
+}
+
 pub(crate) fn conflicts(a: &Entry, b: &Entry) -> bool {
     if !a.id.is_empty() && a.id == b.id {
         return true;
@@ -195,7 +229,21 @@ pub(crate) fn validate_entry(entry: &Entry) -> Result<()> {
 
 // Only trusted vault state can establish that unchanged secrets remain sealed.
 pub(crate) fn validate_edit(entry: &Entry, has_retained_secret: bool) -> Result<()> {
+    let mut links = HashSet::new();
+    for link in &entry.login_links {
+        if link.provider.trim().is_empty()
+            || link.provider.trim() != link.provider
+            || link.provider.chars().any(char::is_control)
+            || !links.insert((link.provider.to_lowercase(), link.account_id.as_deref()))
+            || link.account_id.as_ref().is_some_and(|target| {
+                target == &entry.id || target.len() != 32 || crate::records::key(target).is_err()
+            })
+        {
+            return Err(Error::Invalid);
+        }
+    }
     let has_content = has_retained_secret
+        || !entry.login_links.is_empty()
         || has_identity(entry)
         || !entry.urls.is_empty()
         || entry.password.as_ref().is_some_and(|s| !s.is_empty())

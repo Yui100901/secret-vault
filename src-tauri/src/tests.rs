@@ -68,6 +68,8 @@ fn queued_work_does_not_survive_lock() {
             generation: 0,
         }),
         epoch: AtomicU64::new(0),
+        view_epoch: AtomicU64::new(1),
+        issued: AtomicU64::new(0),
         clipboard: Mutex::new(None),
         closing: AtomicBool::new(false),
     };

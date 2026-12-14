@@ -10,7 +10,7 @@
     "linux": {
       "deb": {
         "section": "utils",
-        "depends": ["libxdo3", "libwayland-client0"]
+        "depends": ["libxdo3", "libwayland-client0", "xdg-utils"]
       }
     }
   }

@@ -21,7 +21,7 @@ timeout 150 adb wait-for-device || { tail -25 "$RUNNER_TEMP/emulator.log"; exit 
 timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]]; do sleep 2; done'
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
-adb shell wm size 1080x2520
+adb shell wm size 1080x3040
 adb shell wm density 340
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell cmd connectivity airplane-mode enable

@@ -214,12 +214,30 @@ async function exercise(page, child) {
           check(await revealed.count() === 0)
           await verifyCopy([expected])
         } else {
-          await revealed.waitFor()
-          check(await revealed.textContent() === expected)
+          await revealed.first().waitFor()
+          check((await revealed.allTextContents()).join('\n') === expected)
+          if (phase === 'create') {
+            await click('复制' + label)
+            await verifyCopy([expected])
+            check(await modal.count() === 0)
+            check(await revealed.count() > 0)
+          }
           await click('隐藏' + label)
-          await revealed.waitFor({ state: 'detached' })
+          await revealed.first().waitFor({ state: 'detached' })
         }
       }
+    }
+    if (phase === 'create') {
+      stage = 'account-scoped disclosure and individual recovery code'
+      await click('显示全部')
+      await fill('master', master)
+      await click('验证并查看')
+      await button('立即隐藏').waitFor()
+      await click('复制第 2 条备用码')
+      await verifyCopy(['sample-02'])
+      check(await modal.count() === 0)
+      await click('立即隐藏')
+      check(await revealed.count() === 0)
     }
   }
 

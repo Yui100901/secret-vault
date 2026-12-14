@@ -15,14 +15,18 @@ pub enum Error {
     Unsupported,
     Cancelled,
     Io,
+    Browser,
+    Expired,
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
 macro_rules! data {
-    ($name:ident { $($field:ident: $t:ty),* $(,)? }) => {
+    ($name:ident { $($field:ident: $t:ty),* $(,)? $(; $($extra:ident: $et:ty),+ )? }) => {
         #[derive(Default,Clone,Serialize,Deserialize,Zeroize,ZeroizeOnDrop)]
         #[serde(rename_all="camelCase",deny_unknown_fields)]
-        pub struct $name { $(#[serde(deserialize_with="Deserialize::deserialize")] pub $field:$t),* }
+        pub struct $name { $(#[serde(deserialize_with="Deserialize::deserialize")] pub $field:$t,)*
+            $($(#[serde(default,skip_serializing_if="Vec::is_empty")] pub $extra:$et,)+)?
+        }
     }
 }
 
@@ -32,7 +36,9 @@ data!(Entry {
     password:Option<String>, keys:Vec<KeyValue>, totp:Option<Otp>,
     backup_codes:Vec<BackupCode>, note:String, sensitive_note:Option<String>,
     fields:Vec<Field>, created_at:String, updated_at:String,
+    ; login_links:Vec<LoginLink>
 });
+data!(LoginLink { provider:String, account_id:Option<String> });
 data!(KeyValue {
     label: String,
     value: String
@@ -81,6 +87,7 @@ data!(Draft {
     name:String, aliases:Vec<String>, urls:Vec<String>, username:String, email:String,
     phone:String, note:String, password:String, keys:Vec<KeyValue>, totp:String,
     backup_codes:Vec<String>, sensitive_note:String,
+    ; login_links:Vec<LoginLink>, remove_backups:Vec<usize>
 });
 
 /// Public projection. Never return a decrypted Entry to a webview.
@@ -100,6 +107,8 @@ pub struct Account {
     pub has_sensitive_note: bool,
     pub key_labels: Vec<String>,
     pub backup_count: usize,
+    pub login_links: Vec<LoginLink>,
+    pub sensitive_fields: Vec<(usize, String)>,
     pub updated_at: String,
 }
 #[derive(Serialize)]
@@ -122,4 +131,4 @@ pub struct ImportResult {
 
 mod records;
 mod vault;
-pub use vault::Vault;
+pub use vault::{Vault, ViewGrant};

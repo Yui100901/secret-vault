@@ -49,7 +49,7 @@ try {
       hasTotp: true,
       hasSensitiveNote: true,
       keyLabels: ['应用密钥'],
-      backupCount: 1,
+      backupCount: 2, loginLinks: id === 11 ? [{provider:'GitHub', accountId:'2'}] : [], sensitiveFields: [],
       updatedAt: '2026-12-13T00:00:00Z',
     }))
     const state = {
@@ -85,8 +85,26 @@ try {
             return
           case 'totp':
             return { code: '001236', expiresAt: Math.floor(Date.now() / 1000) + 30 }
-          case 'reveal':
-            return 'fixture-only'
+          case 'reveal': {
+            const values = [['password','fixture-only'],['key:0','key-only'],['totp','seed-only'],
+              ['backup:0','0001'],['backup:1','0002'],['sensitiveNote','fixture-note']]
+            const all = r.field === 'all'
+            const result = { token:'view-' + r.field, expiresAt:Date.now() + (fixture.ttl || (all ? 120000 : 15000)),
+              values:values.filter(([f]) => all || r.field === f || (r.field === 'backupCodes' && f.startsWith('backup:'))) }
+            if (fixture.delayView) await new Promise(res => (fixture.finishView = res))
+            return result
+          }
+          case 'conceal':
+            return
+          case 'copyVisible':
+            fixture.copied = [r.id,r.field,r.token]
+            return
+          case 'openWebsite':
+            fixture.website = [r.id,r.position]
+            return
+          case 'save':
+            fixture.saved = r.draft
+            return state
           case 'touch':
             return
           case 'importFile':
@@ -151,9 +169,71 @@ try {
   await master.fill('fixture-only')
   await btn('验证并查看').click()
   await page.locator('.revealed').waitFor()
+  await btn('复制密码').click()
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.copied), ['11','password','view-password'])
+  assert.equal(await page.locator('dialog').count(), 0)
   await back()
   await page.locator('.revealed').waitFor({ state: 'detached' })
   await page.locator('.detail-pane').waitFor()
+  const showAll = async () => {
+    await btn('显示全部').click()
+    await master.fill('fixture-only')
+    await btn('验证并查看').click()
+    await btn('立即隐藏').waitFor()
+  }
+  await showAll()
+  await assertFit()
+  assert.equal(await page.locator('.revealed').count(), 6)
+  await btn('复制第 2 条备用码').click()
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.copied), ['11','backup:1','view-all'])
+  await btn('立即隐藏').click()
+  assert.equal(await page.locator('.revealed').count(), 0)
+  await btn('复制密码').click()
+  await btn('验证并复制').waitFor()
+  await btn('取消').click()
+  await page.getByRole('button', {name:/^打开网址/}).click()
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.website), ['11',0])
+  await showAll()
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.locator('.revealed').first().waitFor({state:'detached'})
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.evaluate(() => { window.vaultTest.delayView = true })
+  await btn('显示全部').click()
+  await master.fill('fixture-only')
+  await btn('验证并查看').click()
+  await page.waitForFunction(() => !!window.vaultTest.finishView)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.locator('dialog').waitFor({state:'detached'})
+  await page.evaluate(() => {
+    window.vaultTest.delayView = false
+    window.vaultTest.finishView()
+    window.dispatchEvent(new Event('focus'))
+  })
+  await btn('显示全部').waitFor()
+  assert.equal(await page.locator('.revealed').count(), 0)
+  await page.evaluate(() => window.vaultTest.ttl = 450)
+  await showAll()
+  await page.locator('.revealed').first().waitFor({state:'detached'})
+  await page.evaluate(() => window.vaultTest.ttl = 0)
+  await btn('编辑').click()
+  await btn('管理备用码').click()
+  await btn('删除第 1 条备用码').click()
+  await btn('撤销删除第 1 条备用码').click()
+  await btn('删除第 2 条备用码').click()
+  await assertFit()
+  await btn('保存账号').click()
+  await master.fill('fixture-only')
+  await btn('验证并保存').click()
+  await page.locator('dialog').waitFor({ state:'detached' })
+  assert.deepEqual(await page.evaluate(() => window.vaultTest.saved.removeBackups),[1])
+  await showAll()
+  await page.locator('.relations button').first().click()
+  await page.getByRole('heading',{name:'示例账号 2',exact:true}).waitFor()
+  assert.equal(await page.locator('.revealed').count(), 0)
+  await page.locator('.relations button').first().click()
+  await page.getByRole('heading',{name:'示例账号 11',exact:true}).waitFor()
+  assert.equal(await page.locator('.revealed').count(), 0)
+  console.log('PASS account grants, copy scope, timeout, links, individual backup edits and browser request')
   await back()
   await page.locator('.sidebar').waitFor()
   assert((await page.locator('.account-list').evaluate((n) => n.scrollTop)) > 300)

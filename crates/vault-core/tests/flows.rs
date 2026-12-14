@@ -30,6 +30,8 @@ fn account() -> Draft {
         totp: SEED.into(),
         backup_codes: vec![RECOVERY.into(), "3344-5566".into()],
         sensitive_note: PRIVATE.into(),
+        login_links: vec![],
+        remove_backups: vec![],
     }
 }
 
@@ -292,5 +294,247 @@ fn interrupted_import_and_stale_writer_leave_no_partial_data() -> Result<()> {
     first.save(account(), None, None)?;
     assert_eq!(second.import(ALL, None).err(), Some(Error::Conflict));
     assert_eq!(second.unlock(MASTER)?.entries.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn account_scoped_display_is_not_edit_or_export_permission() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("show.db"))?;
+    v.create(MASTER)?;
+    let ids = v.import(ALL, None)?.state.layout.all_ids;
+    let first = &ids[0];
+    let grant = v.show(first, "password", MASTER)?;
+    assert_eq!(grant.values.len(), 1);
+    assert_eq!(
+        v.visible_value(first, "password", &grant.token)?,
+        "  DEMO,\"only\"  "
+    );
+    for (id, field) in [(first, "key:0"), (first, "totp"), (&ids[1], "password")] {
+        assert_eq!(
+            v.visible_value(id, field, &grant.token),
+            Err(Error::Expired)
+        );
+    }
+    assert_eq!(v.show(first, "all", WRONG).err(), Some(Error::Auth));
+    assert_eq!(
+        v.visible_value(first, "password", &grant.token),
+        Err(Error::Expired)
+    );
+    let grant = v.show(first, "all", MASTER)?;
+    assert_eq!(grant.values.len(), 7);
+    for (name, value) in &grant.values {
+        assert_eq!(&v.visible_value(first, name, &grant.token)?, value);
+    }
+    assert_eq!(
+        v.visible_value(first, "backupCodes", &grant.token)?,
+        "0012-0034\n0000-0002"
+    );
+    assert_eq!(
+        v.visible_value(first, "key:0", "invalid"),
+        Err(Error::Expired)
+    );
+    assert_eq!(
+        v.visible_value(&ids[1], "password", &grant.token),
+        Err(Error::Expired)
+    );
+    assert_eq!(v.remove(first, WRONG).err(), Some(Error::Auth));
+    assert_eq!(v.export("json", WRONG, None, None).err(), Some(Error::Auth));
+    assert_eq!(
+        v.save(account(), Some(first), None).err(),
+        Some(Error::Auth)
+    );
+    v.save(account(), Some(first), Some(MASTER))?;
+    assert_eq!(
+        v.visible_value(first, "password", &grant.token),
+        Err(Error::Expired)
+    );
+    let grant = v.show(first, "backup:0", MASTER)?;
+    assert_eq!(v.visible_value(first, "backup:0", &grant.token)?, RECOVERY);
+    assert_eq!(
+        v.visible_value(first, "backupCodes", &grant.token),
+        Err(Error::Expired)
+    );
+    v.conceal();
+    assert_eq!(
+        v.visible_value(first, "backup:0", &grant.token),
+        Err(Error::Expired)
+    );
+    let grant = v.show(first, "all", MASTER)?;
+    v.lock();
+    assert_eq!(
+        v.visible_value(first, "password", &grant.token),
+        Err(Error::Locked)
+    );
+    v.unlock(MASTER)?;
+    assert_eq!(
+        v.visible_value(first, "password", &grant.token),
+        Err(Error::Expired)
+    );
+    Ok(())
+}
+
+#[test]
+fn remove_backup_rows_reseals_survivors_and_preserves_status() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("rows.db"))?;
+    v.create(MASTER)?;
+    let mut doc: Value = serde_json::from_slice(ALL).unwrap();
+    doc["entries"][0]["backupCodes"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, serde_json::json!({"value":"0000-middle","usedAt":null}));
+    let id = v
+        .import(&serde_json::to_vec(&doc).unwrap(), None)?
+        .state
+        .layout
+        .all_ids[0]
+        .clone();
+    let mut draft = Draft::default();
+    draft.email = "mail@example.test".into();
+    draft.remove_backups = vec![1];
+    assert_eq!(
+        v.save(draft.clone(), Some(&id), Some(WRONG)).err(),
+        Some(Error::Auth)
+    );
+    v.save(draft.clone(), Some(&id), Some(MASTER))?;
+    v.lock();
+    v.unlock(MASTER)?;
+    let export: Value = serde_json::from_slice(&v.export("json", MASTER, None, None)?).unwrap();
+    let original: Value = serde_json::from_slice(ALL).unwrap();
+    assert_eq!(
+        export["entries"][0]["backupCodes"],
+        original["entries"][0]["backupCodes"]
+    );
+    assert_eq!(
+        v.reveal(&id, "backupCodes", MASTER)?,
+        "0012-0034\n0000-0002"
+    );
+    for indices in [vec![2], vec![0, 0]] {
+        draft.remove_backups = indices;
+        assert_eq!(
+            v.save(draft.clone(), Some(&id), Some(MASTER)).err(),
+            Some(Error::Invalid)
+        );
+    }
+    draft.remove_backups = vec![0];
+    draft.backup_codes = vec!["0099".into()];
+    assert_eq!(
+        v.save(draft.clone(), Some(&id), Some(MASTER)).err(),
+        Some(Error::Invalid)
+    );
+    draft.backup_codes.clear();
+    v.save(draft.clone(), Some(&id), Some(MASTER))?;
+    assert_eq!(v.reveal(&id, "backup:0", MASTER)?, "0000-0002");
+    v.save(draft.clone(), Some(&id), Some(MASTER))?;
+    assert_eq!(v.list()?.entries[0].backup_count, 0);
+    draft.remove_backups.clear();
+    draft.backup_codes = vec!["0099".into(), "0001".into()];
+    v.save(draft.clone(), Some(&id), None)?;
+    draft.backup_codes = vec!["0002".into()];
+    v.save(draft, Some(&id), Some(MASTER))?;
+    assert_eq!(v.reveal(&id, "backupCodes", MASTER)?, "0002");
+    assert_eq!(v.reveal(&id, "key:0", MASTER)?, "DEMO_KEY_NOT_REAL");
+    Ok(())
+}
+
+#[test]
+fn login_links_survive_full_restore_but_never_include_or_guess_providers() -> Result<()> {
+    use vault_core::LoginLink;
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("links.db"))?;
+    v.create(MASTER)?;
+    let mut site = Draft::default();
+    site.email = "user@example.test".into();
+    site.urls.push("service.test".into());
+    site.keys.push(KeyValue {
+        label: "read".into(),
+        value: "site-only".into(),
+    });
+    let site_id = v.save(site.clone(), None, None)?.layout.all_ids[0].clone();
+    let provider = v.save(account(), None, None)?.layout.all_ids[1].clone();
+    site.login_links.push(LoginLink {
+        provider: "GitHub".into(),
+        account_id: Some(site_id.clone()),
+    });
+    site.keys.clear();
+    assert_eq!(
+        v.save(site.clone(), Some(&site_id), None).err(),
+        Some(Error::Invalid)
+    );
+    site.login_links[0].account_id = Some(provider.clone());
+    site.login_links.push(site.login_links[0].clone());
+    assert_eq!(
+        v.save(site.clone(), Some(&site_id), None).err(),
+        Some(Error::Invalid)
+    );
+    site.login_links.pop();
+    site.login_links.push(LoginLink {
+        provider: "Custom".into(),
+        account_id: None,
+    });
+    v.save(site, Some(&site_id), None)?;
+    let single = v.export("json", MASTER, None, Some(std::slice::from_ref(&site_id)))?;
+    excludes(
+        &single,
+        &[&provider, PASSWORD, TOKEN, "someone@example.test"],
+    );
+    let partial: Value = serde_json::from_slice(&single).unwrap();
+    assert_eq!(partial["version"], 2);
+    assert!(partial["entries"][0]["loginLinks"][0]["accountId"].is_null());
+    for format in ["encrypted", "json"] {
+        let password = (format == "encrypted").then_some("file-password");
+        let bytes = v.export(format, MASTER, password, None)?;
+        let mut target = Vault::open(&dir.path().join(format))?;
+        target.create(MASTER)?;
+        let restored = target.import(&bytes, password)?.state;
+        assert_eq!(
+            restored.entries[0].login_links[0].account_id.as_ref(),
+            Some(&provider)
+        );
+        assert_eq!(target.import(&bytes, password)?.skipped, 2);
+        assert_eq!(target.reveal(&site_id, "key:0", MASTER)?, "site-only");
+        let mut conflict = Vault::open(&dir.path().join(format!("conflict-{format}")))?;
+        conflict.create(MASTER)?;
+        conflict.save(account(), None, None)?;
+        let imported = conflict.import(&bytes, password)?;
+        assert_eq!(imported.skipped, 1);
+        assert!(imported.state.entries[1].login_links[0]
+            .account_id
+            .is_none());
+    }
+    v.remove(&provider, MASTER)?;
+    v.lock();
+    let state = v.unlock(MASTER)?;
+    assert_eq!(state.entries.len(), 1);
+    assert!(state.entries[0].login_links[0].account_id.is_none());
+    assert_eq!(v.reveal(&site_id, "key:0", MASTER)?, "site-only");
+    Ok(())
+}
+
+#[test]
+fn opening_website_resolves_only_a_stored_web_address() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("website.db"))?;
+    v.create(MASTER)?;
+    let mut draft = account();
+    draft.urls = vec![
+        "example.test/a?lang=zh#start",
+        "http://localhost:8181/a",
+        "ftp://example.test/start",
+        "https://user@example.test/",
+        "custom://test",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let id = v.save(draft, None, None)?.layout.all_ids[0].clone();
+    assert_eq!(v.website(&id, 0)?, "https://example.test/a?lang=zh#start");
+    assert_eq!(v.website(&id, 1)?, "http://localhost:8181/a");
+    for i in 2..=5 {
+        assert_eq!(v.website(&id, i), Err(Error::Invalid));
+    }
+    v.lock();
+    assert_eq!(v.website(&id, 0), Err(Error::Locked));
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Local IPC boundary. Native file paths and clipboard reads never enter the WebView.
 #[cfg(target_os = "android")]
 mod android;
+mod browser;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -88,6 +89,16 @@ enum Request {
         view: String,
         mode: String,
     },
+    OpenWebsite {
+        id: String,
+        position: usize,
+    },
+    Conceal,
+    CopyVisible {
+        id: String,
+        field: String,
+        token: String,
+    },
     Reveal {
         id: String,
         field: String,
@@ -120,7 +131,7 @@ enum Request {
 enum Reply {
     Status(&'static str),
     State(State),
-    Revealed(Secret),
+    Revealed(vault_core::ViewGrant),
     Code(Code),
     Imported(ImportResult),
     Done,
@@ -166,6 +177,9 @@ struct Bridge {
     session: Mutex<Session>,
     // A lock request revokes queued work before it waits for any blocking task.
     epoch: AtomicU64,
+    // Revoke queued view/copy requests without waiting for password verification.
+    view_epoch: AtomicU64,
+    issued: AtomicU64,
     clipboard: Mutex<Option<PendingClear>>,
     closing: AtomicBool,
 }
@@ -212,6 +226,8 @@ impl Bridge {
                 vault,
             }),
             epoch: AtomicU64::new(0),
+            view_epoch: AtomicU64::new(1),
+            issued: AtomicU64::new(0),
             clipboard: Mutex::new(None),
             closing: AtomicBool::new(false),
         }
@@ -254,6 +270,21 @@ impl Bridge {
                 }
             }
         });
+    }
+
+    fn conceal(&self) {
+        self.view_epoch.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut session) = self.session.try_lock() {
+            if let Ok(vault) = &mut session.vault {
+                vault.conceal();
+            }
+        }
+    }
+    fn check_view(&self, ticket: u64) -> Result<()> {
+        if self.view_epoch.load(Ordering::SeqCst) != ticket {
+            return Err(Error::Expired);
+        }
+        Ok(())
     }
 
     fn check(&self, generation: u64) -> Result<()> {
@@ -312,13 +343,18 @@ impl Bridge {
         app: &AppHandle,
         generation: u64,
         vault: &mut Vault,
-        secret: Secret,
+        ticket: u64,
+        value: impl FnOnce(&mut Vault) -> Result<String>,
     ) -> Result<Reply> {
         let mut pending = self.clipboard.lock().map_err(|_| Error::Io)?;
         self.check(generation)?;
         if vault.status() != "open" {
             return Err(Error::Locked);
         }
+        self.check_view(ticket)?;
+        let secret = Secret(value(vault)?);
+        self.check_view(ticket)?;
+        self.check(generation)?;
         app.clipboard()
             .write_secret(secret.0.as_str())
             .map_err(|_| Error::Io)?;
@@ -483,9 +519,21 @@ fn write_new(path: &Path, bytes: &[u8], check: impl Fn() -> Result<()>) -> Resul
     result
 }
 
-fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> Result<Reply> {
+fn dispatch(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+    ticket: u64,
+    request: Request,
+) -> Result<Reply> {
     // Do not hold the vault lock while a native picker is visible or waiting on disk.
     let request = match request {
+        Request::OpenWebsite { id, position } => {
+            let url = bridge.run(epoch, false, |v| v.website(&id, position))?;
+            bridge.require_open(epoch)?;
+            browser::open(app, &url)?;
+            return Ok(Reply::Done);
+        }
         Request::ImportFile { password } => {
             bridge.require_open(epoch)?;
             #[cfg(target_os = "android")]
@@ -555,23 +603,44 @@ fn dispatch(app: &AppHandle, bridge: &Bridge, epoch: u64, request: Request) -> R
         Request::Order { view, ids } => v.order(&view, ids).map(Reply::State),
         Request::Sort { view, mode } => v.sort(&view, &mode).map(Reply::State),
         Request::Reveal { id, field, master } => {
-            let value = Secret(v.reveal(&id, &field, &master)?);
+            bridge.check_view(ticket)?;
+            let value = v.show(&id, &field, &master)?;
+            if bridge.check_view(ticket).is_err() {
+                v.conceal();
+                return Err(Error::Expired);
+            }
+            bridge.issued.store(ticket, Ordering::SeqCst);
             if v.status() != "open" {
                 return Err(Error::Locked);
             }
             Ok(Reply::Revealed(value))
         }
+        Request::CopyVisible { id, field, token } => {
+            if bridge.issued.load(Ordering::SeqCst) != ticket {
+                return Err(Error::Expired);
+            }
+            bridge.copy(app, epoch, v, ticket, |v| {
+                v.visible_value(&id, &field, &token)
+            })
+        }
         Request::Copy { id, field, master } => {
-            let text = Secret(v.reveal(&id, &field, &master)?);
+            let mut text = Secret(v.reveal(&id, &field, &master)?);
             drop(master);
-            bridge.copy(app, epoch, v, text)
+            bridge.copy(app, epoch, v, ticket, move |_| {
+                Ok(std::mem::take(&mut text.0))
+            })
         }
         Request::Totp { id } => v.totp(&id).map(Reply::Code),
         Request::CopyTotp { id } => {
             let mut code = v.totp(&id)?;
-            bridge.copy(app, epoch, v, Secret(std::mem::take(&mut code.code)))
+            bridge.copy(app, epoch, v, ticket, |_| {
+                Ok(std::mem::take(&mut code.code))
+            })
         }
-        Request::ImportFile { .. } | Request::ExportFile { .. } => Err(Error::Invalid),
+        Request::OpenWebsite { .. }
+        | Request::Conceal
+        | Request::ImportFile { .. }
+        | Request::ExportFile { .. } => Err(Error::Invalid),
     })
 }
 
@@ -581,13 +650,25 @@ async fn vault(app: AppHandle, webview: tauri::Webview, request: Request) -> Res
         return Err(Error::Locked);
     }
     let bridge = app.state::<Bridge>();
+    if matches!(request, Request::Conceal) {
+        bridge.conceal();
+        return Ok(Reply::Done);
+    }
+    let ticket = if matches!(request, Request::Reveal { .. }) {
+        bridge
+            .view_epoch
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1)
+    } else {
+        bridge.view_epoch.load(Ordering::SeqCst)
+    };
     let epoch = if matches!(request, Request::Lock) {
         bridge.revoke()
     } else {
         bridge.current()
     };
     tauri::async_runtime::spawn_blocking(move || {
-        dispatch(&app, &app.state::<Bridge>(), epoch, request)
+        dispatch(&app, &app.state::<Bridge>(), epoch, ticket, request)
     })
     .await
     .map_err(|_| Error::Storage)?
@@ -626,6 +707,9 @@ pub fn run() {
             let Some(bridge) = window.try_state::<Bridge>() else {
                 return;
             };
+            if matches!(event, WindowEvent::Focused(false)) {
+                bridge.conceal();
+            }
             let destroyed = matches!(event, WindowEvent::Destroyed);
             if destroyed {
                 bridge.closing.store(true, Ordering::SeqCst);

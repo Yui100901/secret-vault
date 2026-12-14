@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import {
-  ArrowLeft, Copy, Eye, EyeOff, FileDown, Fingerprint, LockKeyhole, Pencil, Star, Trash2,
+  ArrowLeft, ExternalLink, Copy, Eye, EyeOff, FileDown, Fingerprint, LockKeyhole, Pencil, Star, Trash2,
 } from 'lucide-react'
-import { api, type Account } from './api'
+import { api, type Account, type Grant } from './api'
 import { accountName, Avatar, MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 
+import { useDisclosure } from './useDisclosure'
+import { LoginLinks } from './LoginLinks'
+
 type Challenge = { field: string; label: string; action: 'copy' | 'reveal' }
-type Visible = { field: string; expires: number }
 
 function Totp({ id, notify }: { id: string; notify: (message: string) => void }) {
   const [current, setCurrent] = useState<{code: string; expiresAt: number} | null>(null)
@@ -64,7 +66,7 @@ function Verify({ challenge, id, cancel, verified }: {
   challenge: Challenge
   id: string
   cancel: () => void
-  verified: (value?: string) => void
+  verified: (value?: Grant) => void
 }) {
   const { busy, error, run } = useAction()
   const action = challenge.action === 'copy' ? '复制' : '查看'
@@ -84,6 +86,7 @@ function Verify({ challenge, id, cancel, verified }: {
     }}>
       <p className="muted">{challenge.action === 'copy'
         ? '请再次输入主密码。验证后仅复制这一项。'
+        : challenge.field === 'all' ? '仅显示当前账号的敏感内容，120 秒后自动隐藏。切换账号或离开详情时立即结束。'
         : '请再次输入主密码。仅显示这一项，15 秒后自动隐藏。'}</p>
       <MasterInput initial />
       <Notice message={error} />
@@ -94,8 +97,10 @@ function Verify({ challenge, id, cancel, verified }: {
   </Modal>
 }
 
-export function AccountDetails({ account, favorite, onFavorite, onBack, edit, remove, exportOne, notify, disabled }: {
+export function AccountDetails({ account, accounts, visit, favorite, onFavorite, onBack, edit, remove, exportOne, notify, disabled }: {
   account: Account
+  accounts: Account[]
+  visit: (id:string) => void
   favorite: boolean
   onFavorite: () => void
   onBack: () => void
@@ -106,58 +111,53 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
   disabled: boolean
 }) {
   const [challenge, setChallenge] = useState<Challenge | null>(null)
-  const [visible, setVisible] = useState<Visible | null>(null)
+  const { view, seconds, clear, generation, show } = useDisclosure()
   const [focused, setFocused] = useState(true)
-  const generation = useRef(0)
-  const transient = useRef('')
-  const output = useRef<HTMLDivElement>(null)
   const { busy, error, run } = useAction()
+  const all = view?.field === 'all'
+  const token = generation.current
+  function abandon() { setChallenge(null); clear() }
 
   useEffect(() => {
-    function hide() {
-      generation.current++
-      transient.current = ''
-      setChallenge(null)
-      setVisible(null)
-      setFocused(false)
-    }
+    function blur() { setChallenge(null); setFocused(false) }
     function focus() { setFocused(true) }
-    window.addEventListener('blur', hide)
+    window.addEventListener('blur', blur)
     window.addEventListener('focus', focus)
     return () => {
-      generation.current++
-      transient.current = ''
-      window.removeEventListener('blur', hide)
+      window.removeEventListener('blur', blur)
       window.removeEventListener('focus', focus)
     }
   }, [])
   useLayoutEffect(() => {
-    if (!visible) return
+    if (!view) return
     function back(event: Event) {
-      // First Back conceals the current field. The next one leaves the detail view.
       event.preventDefault()
-      setVisible(null)
+      clear()
     }
     document.addEventListener('vault-back', back)
     return () => document.removeEventListener('vault-back', back)
-  }, [visible])
-  // Keep the value out of React state, props and their previous render snapshots.
-  // Only a transient IPC response and this one text node need the revealed value.
-  useLayoutEffect(() => {
-    const node = output.current
-    if (!visible || !node) return
-    node.textContent = transient.current
-    transient.current = ''
-    const timer = window.setTimeout(() => setVisible(null), Math.max(0, visible.expires - Date.now()))
-    return () => {
-      node.textContent = ''
-      window.clearTimeout(timer)
-    }
-  }, [visible])
+  }, [view, clear])
 
+  function copyShown(field:string, label:string) {
+    if (!view) return
+    void run(async () => {
+      try {
+        await api.copyVisible(account.id,field,view.token)
+        notify('已复制' + label)
+      } catch (err) {
+        if (token === generation.current) clear()
+        throw err
+      }
+    })
+  }
   function plain(field: string, label: string, value: string) {
+    const website = field.startsWith('url:')
     return value && <div className="entry-field" key={field}>
-      <div className="field-body"><span>{label}</span><div dir="auto">{value}</div></div>
+      <div className="field-body"><span>{label}</span>{website
+        ? <button className="inline-link" aria-label={'打开' + label + ' ' + value} disabled={busy || disabled}
+            onClick={() => void run(() => api.openWebsite(account.id, Number(field.slice(4))))}>
+            {value}<ExternalLink size={14}/></button>
+        : <div dir="auto">{value}</div>}</div>
       <button className="icon" title={'复制' + label} aria-label={'复制' + label} disabled={busy || disabled}
         onClick={() => void run(async () => {
           await api.copy(account.id, field, '')
@@ -166,31 +166,39 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
     </div>
   }
   function secret(field: string, label: string) {
-    const showing = visible?.field === field
+    const showing = all || view?.field === field
     function ask(action: Challenge['action']) {
-      generation.current++
-      setVisible(null)
-      if (showing && action === 'reveal') return
-      setChallenge({ field, label, action })
+      if (showing && action === 'copy') { copyShown(field,label); return }
+      abandon()
+      if (!showing) setChallenge({field,label,action})
     }
-    return <div className="entry-field" key={field}>
-      <div className="field-body">
-        <span className="row"><LockKeyhole size={12} />{label}</span>
-        {showing ? <div className="revealed" dir="auto" ref={output} />
-          : <div className="mask" aria-label="已隐藏">••••••••••</div>}
+    const codes = field === 'backupCodes'
+    return <div key={field} className="secret-block">
+      <div className="entry-field">
+        <div className="field-body">
+          <span className="row"><LockKeyhole size={12} />{label}</span>
+          {showing ? !codes && <div className="revealed" dir="auto" data-secret-output={field}/>
+            : <div className="mask" aria-label="已隐藏">••••••••••</div>}
+        </div>
+        {!all && <button className="icon" disabled={disabled} onClick={() => ask('reveal')}
+          title={showing ? '立即隐藏' : '验证主密码后查看'} aria-label={(showing ? '隐藏' : '查看') + label}>
+          {showing ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>}
+        <button className="icon" disabled={disabled || busy} onClick={() => ask('copy')}
+          title={showing ? '复制' : '验证主密码后复制'} aria-label={'复制' + label}><Copy size={16} /></button>
       </div>
-      <button className="icon" disabled={disabled} onClick={() => ask('reveal')}
-        title={showing ? '立即隐藏' : '验证主密码后查看'} aria-label={(showing ? '隐藏' : '查看') + label}>
-        {showing ? <EyeOff size={17} /> : <Eye size={17} />}
-      </button>
-      <button className="icon" disabled={disabled} onClick={() => ask('copy')}
-        title="验证主密码后复制" aria-label={'复制' + label}><Copy size={16} /></button>
+      {codes && showing && <ol className="backup-list">
+        {Array.from({length: account.backupCount}, (_, i) =>
+          <li key={i}><span className="revealed" data-secret-output={'backup:'+i}/>
+            <button className="icon" disabled={busy || disabled} aria-label={'复制第 '+(i+1)+' 条备用码'}
+              onClick={() => copyShown('backup:'+i,'备用码')}><Copy size={16}/></button>
+          </li>)}
+      </ol>}
     </div>
   }
   const hasSecrets = account.hasPassword || account.hasTotp || account.keyLabels.length > 0
-    || account.backupCount > 0 || account.hasSensitiveNote
-  const token = generation.current
-  const abandon = () => { generation.current++; setChallenge(null); setVisible(null) }
+    || account.backupCount > 0 || account.hasSensitiveNote || account.sensitiveFields.length > 0
+  const countdown = [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2,'0')).join(':')
   return <article className="account">
     <button className="ghost back" onClick={onBack}><ArrowLeft size={16} />返回列表</button>
     <div className="detail-head">
@@ -205,9 +213,15 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
         <button className={'icon star' + (favorite ? ' marked' : '')} aria-pressed={favorite}
           title={favorite ? '取消收藏' : '加入收藏'} aria-label={favorite ? '取消收藏' : '加入收藏'}
           onClick={onFavorite} disabled={disabled}><Star size={18} fill={favorite ? 'currentColor' : 'none'} /></button>
+        {hasSecrets && !all && <button disabled={disabled || busy} onClick={() => {
+          abandon()
+          setChallenge({field:'all',label:'全部敏感内容',action:'reveal'})
+        }}><Eye size={15}/>显示全部</button>}
         <button onClick={() => { abandon(); edit() }} disabled={disabled}><Pencil size={15} />编辑</button>
       </div>
     </div>
+    {all && <div className="row between exposure"><span>仅当前账号 · 剩余 {countdown}</span>
+      <button onClick={abandon}><EyeOff size={16}/>立即隐藏</button></div>}
     <Notice message={error} />
     <section className="group">
       {plain('username', '用户名', account.username)}
@@ -217,6 +231,10 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
       {plain('email', '邮箱', account.email)}
       {plain('phone', '电话', account.phone)}
     </section>
+    <LoginLinks account={account} accounts={accounts} visit={visit}/>
+    {account.sensitiveFields.length > 0 && <section className="group">
+      {account.sensitiveFields.map(([i,label]) => secret('field:'+i,label))}
+    </section>}
     {(account.keyLabels.length > 0 || account.hasTotp || account.backupCount > 0) &&
       <section><h3 className="group-title">密钥与恢复</h3>
         <div className="group">
@@ -232,7 +250,7 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
         {account.hasSensitiveNote && secret('sensitiveNote', '敏感备注')}
       </div>
     </section>}
-    {hasSecrets && <p className="security-note"><LockKeyhole size={13} />查看或复制带锁的内容，需要再次输入主密码。</p>}
+    {hasSecrets && <p className="security-note"><LockKeyhole size={13} />{view ? '已显示的内容可直接复制，复制不会延长时间。' : '查看或复制隐藏内容需要验证主密码。'}</p>}
     <footer className="detail-footer">
       <small>更新于 {new Date(account.updatedAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })}</small>
       <div className="row">
@@ -246,10 +264,7 @@ export function AccountDetails({ account, favorite, onFavorite, onBack, edit, re
       if (token !== generation.current || document.hidden) return
       setChallenge(null)
       if (value === undefined) notify('已复制' + challenge.label)
-      else {
-        transient.current = value
-        setVisible({ field: challenge.field, expires: Date.now() + 15000 })
-      }
+      else show(challenge.field, value, token)
     }} />}
   </article>
 }

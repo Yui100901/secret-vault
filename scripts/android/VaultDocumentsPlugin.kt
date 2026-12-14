@@ -25,6 +25,18 @@ import kotlin.concurrent.thread
 @TauriPlugin
 class VaultDocumentsPlugin(activity: Activity) : Plugin(activity) {
     @Command
+    fun openBrowser(invoke: Invoke) {
+        val opened = runCatching {
+            val host = invoke.activity as MainActivity
+            val uri = Uri.parse(invoke.getArgs().getString("url"))
+            check(host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !host.screenLocked())
+            check(uri.scheme in listOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null)
+            host.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        }.isSuccess
+        invoke.resolveObject(mapOf("opened" to opened))
+    }
+
+    @Command
     fun choose(invoke: Invoke) {
         val host = invoke.activity as? MainActivity
         if (host == null) {
