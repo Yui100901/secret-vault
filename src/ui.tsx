@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CircleAlert, Vault, X } from 'lucide-react'
-import type { Account } from './api'
+import { errorCode, type ErrorCode, type Account } from './api'
+import { useLanguage, type Messages } from './i18n'
 
-export function accountName(account: Account): string {
+export function accountName(account: Account, t: Messages): string {
   if (account.name.trim()) return account.name
   if (account.aliases.length) return account.aliases[0]
   if (account.urls.length) {
@@ -11,27 +12,23 @@ export function accountName(account: Account): string {
     try { return new URL(url.includes('://') ? url : 'https://' + url).hostname || url }
     catch { return url }
   }
-  return account.username || account.email || account.phone || '未命名账号'
-}
-
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : '操作失败，请重试。'
+  return account.username || account.email || account.phone || t.unnamed
 }
 
 export function useAction() {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ErrorCode>()
   const pending = useRef(false)
   async function run(task: () => Promise<void>) {
     if (pending.current) return
     pending.current = true
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       await task()
     } catch (e) {
-      const message = errorText(e)
-      if (message !== '已取消') setError(message)
+      const code = errorCode(e)
+      if (code !== 'CANCELLED') setError(code)
     } finally {
       pending.current = false
       setBusy(false)
@@ -40,16 +37,19 @@ export function useAction() {
   return { busy, error, run }
 }
 
-export function MasterInput({ first, label = '主密码', name = 'master', initial }: {
+export function MasterInput({ first, label, name = 'master', initial }: {
   first?: boolean
   label?: string
   name?: string
   initial?: boolean
 }) {
-  return <label>{label}
+  const { t } = useLanguage()
+  return <label>{label ?? t.master}
     <input type="password" name={name} autoComplete="off" data-initial={initial ? '' : undefined}
       required minLength={first ? 8 : undefined} spellCheck={false}
-      placeholder={first ? '至少 8 个字符' : '请输入主密码'} data-sensitive="" />
+      onInvalid={e => e.currentTarget.setCustomValidity(e.currentTarget.validity.tooShort ? t.minLength : t.required)}
+      onInput={e => e.currentTarget.setCustomValidity('')}
+      placeholder={first ? t.minLength : t.enterMaster} data-sensitive="" />
   </label>
 }
 
@@ -74,9 +74,10 @@ export function Brand() {
   </div>
 }
 
-export function Notice({ message }: { message: string }) {
-  if (!message) return null
-  return <div className="error" role="alert"><CircleAlert size={17} />{message}</div>
+export function Notice({ code }: { code?: ErrorCode }) {
+  const { t } = useLanguage()
+  if (!code) return null
+  return <div className="error" role="alert"><CircleAlert size={17} />{t.errors[code]}</div>
 }
 
 export function Modal({ title, children, onClose, busy, large }: {
@@ -86,6 +87,7 @@ export function Modal({ title, children, onClose, busy, large }: {
   busy?: boolean
   large?: boolean
 }) {
+  const { t } = useLanguage()
   const ref = useRef<HTMLDialogElement>(null)
   const label = useId()
   useEffect(() => {
@@ -98,7 +100,7 @@ export function Modal({ title, children, onClose, busy, large }: {
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
     <div className="dialog-head">
       <h2 id={label}>{title}</h2>
-      <button className="icon" aria-label="关闭" type="button" onClick={onClose} disabled={busy}>
+      <button className="icon" aria-label={t.close} type="button" onClick={onClose} disabled={busy}>
         <X size={19} />
       </button>
     </div>

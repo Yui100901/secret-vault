@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Search, X } from 'lucide-react'
 import type { Account } from './api'
+import { useLanguage } from './i18n'
 import { accountName, Avatar } from './ui'
 
 function matches(account: Account, text: string) {
@@ -24,7 +25,8 @@ function suggestions(accounts: Account[], provider: string, query: string) {
 }
 
 function AccountLabel({ account }: { account: Account }) {
-  const name = accountName(account)
+  const { t } = useLanguage()
+  const name = accountName(account, t)
   const details = [account.username, account.email, account.phone]
     .filter((value, i, all) => value && value !== name && all.indexOf(value) === i)
   return <>
@@ -42,6 +44,7 @@ export function AccountPicker({ accounts, provider, accountId, onSelect }: {
   accountId: string | null
   onSelect: (id: string | null) => void
 }) {
+  const { t } = useLanguage()
   const listId = useId()
   const picker = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -100,19 +103,19 @@ export function AccountPicker({ accounts, provider, accountId, onSelect }: {
 
   return <div ref={picker} className="account-picker">
     <div className="picker-heading">
-      <span>关联账号 <small>选填</small></span>
-      {selected && !open && <button type="button" className="unlink" onClick={() => onSelect(null)}>解除关联</button>}
+      <span>{t.linkedAccount} <small>{t.optional}</small></span>
+      {selected && !open && <button type="button" className="unlink" onClick={() => onSelect(null)}>{t.unlink}</button>}
     </div>
     {selected && !open
       ? <button type="button" ref={trigger} className="picker-selected" onClick={() => search('')}>
-          <AccountLabel account={selected}/><span className="picker-change">更换</span>
+          <AccountLabel account={selected}/><span className="picker-change">{t.change}</span>
         </button>
       : <div className="search">
           <Search size={16}/>
-          <input ref={input} role="combobox" aria-label="搜索关联账号" autoComplete="off" spellCheck={false}
+          <input ref={input} role="combobox" aria-label={t.searchLinked} autoComplete="off" spellCheck={false}
             aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined}
             aria-activedescendant={activeId} disabled={!accounts.length}
-            placeholder={accounts.length ? '搜索名称、网址或邮箱' : '暂无其他账号，可稍后关联'}
+            placeholder={accounts.length ? t.searchLinkedHint : t.noOthers}
             value={query} onFocus={() => search('')} onChange={e => search(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -128,18 +131,18 @@ export function AccountPicker({ accounts, provider, accountId, onSelect }: {
                 else setActive(active <= 0 ? options.length - 1 : active - 1)
               }
             }}/>
-          {query && <button className="icon" type="button" tabIndex={-1} aria-label="清空关联账号搜索"
+          {query && <button className="icon" type="button" tabIndex={-1} aria-label={t.clearLinked}
             onMouseDown={e => e.preventDefault()} onClick={() => search('')}><X size={15}/></button>}
         </div>}
     {open && <div className="picker-results" onMouseDown={e => e.preventDefault()}>
-      <ul role="listbox" id={listId} aria-label="可关联账号">
+      <ul role="listbox" id={listId} aria-label={t.linkOptions}>
         {options.map((a, i) => <li key={a.id} role="option" id={listId + '-' + i}
           aria-selected={a.id === accountId} className={i === active ? 'highlight' : undefined}
           onClick={() => finish(a.id)}>
           <AccountLabel account={a}/>{a.id === accountId && <Check size={16}/>}
         </li>)}
       </ul>
-      {!options.length && <p role="status">没有匹配的账号</p>}
+      {!options.length && <p role="status">{t.noMatches}</p>}
     </div>}
   </div>
 }

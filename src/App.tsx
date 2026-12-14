@@ -4,17 +4,18 @@ import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpFromLine, ArrowUpDown, CheckCircle2,
   KeyRound, LockKeyhole, Plus, Search, ShieldCheck, Star, X,
 } from 'lucide-react'
-import { api, type Account, type Mode, type State, type View } from './api'
+import { api, errorCode, VaultError, type ErrorCode, type Account, type Mode, type State, type View } from './api'
+import { LanguageSwitch, useLanguage, type Messages } from './i18n'
 import { AccountDetails } from './AccountDetails'
 import { ChangeMaster, EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
-import { accountName, Brand, clearSensitiveInputs, errorText, MasterInput, Notice, takeValue, useAction } from './ui'
+import { accountName, Brand, clearSensitiveInputs, MasterInput, Notice, takeValue, useAction } from './ui'
 import './styles.css'
 
 type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'master'
 const IDLE_MS = 5 * 60 * 1000
-const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 
 function Welcome({ first, open }: { first: boolean; open: (state: State) => void }) {
+  const { t } = useLanguage()
   const { busy, error, run } = useAction()
   useEffect(() => {
     window.addEventListener('blur', clearSensitiveInputs)
@@ -22,46 +23,47 @@ function Welcome({ first, open }: { first: boolean; open: (state: State) => void
   }, [])
   return <main className="center-screen">
     <section className="welcome">
-      <Brand />
-      <h1>{first ? '创建个人密码本' : '解锁密码本'}</h1>
+      <div className="row between welcome-brand"><Brand /><LanguageSwitch /></div>
+      <h1>{first ? t.createTitle : t.unlockTitle}</h1>
       <p className="muted">{first
-        ? '请记住主密码。它用于解锁密码本和查看敏感内容，忘记后无法找回。'
-        : '输入主密码，访问本机保存的账号。'}</p>
+        ? t.createHelp
+        : t.unlockHelp}</p>
       <form className="stack" autoComplete="off" onSubmit={e => {
         e.preventDefault()
         const master = takeValue(e.currentTarget, 'master')
         const confirmation = takeValue(e.currentTarget, 'confirm')
         void run(async () => {
-          if (first && Array.from(master).length < 8) throw new Error('主密码至少需要 8 个字符。')
-          if (first && master !== confirmation) throw new Error('两次输入的主密码不一致。')
+          if (first && Array.from(master).length < 8) throw new VaultError('SHORT_MASTER')
+          if (first && master !== confirmation) throw new VaultError('MASTER_MISMATCH')
           open(first ? await api.create(master) : await api.unlock(master))
         })
       }}>
-        <MasterInput first={first} label={first ? '设置主密码' : '主密码'} />
-        {first && <MasterInput first name="confirm" label="确认主密码" />}
-        <Notice message={error} />
+        <MasterInput first={first} label={first ? t.setMaster : t.master} />
+        {first && <MasterInput first name="confirm" label={t.confirmMaster} />}
+        <Notice code={error} />
         <button className="primary" disabled={busy}><LockKeyhole size={17} />
-          {busy ? '处理中…' : first ? '创建并进入' : '解锁'}
+          {busy ? t.working : first ? t.create : t.unlock}
         </button>
       </form>
-      <footer><ShieldCheck size={15} />本机加密存储 · 离线可用</footer>
+      <footer><ShieldCheck size={15} />{t.offline}</footer>
     </section>
   </main>
 }
 
 function Empty({ create, importFile }: { create: () => void; importFile: () => void }) {
+  const { t } = useLanguage()
   return <div className="empty">
     <div className="empty-symbol"><KeyRound size={33} strokeWidth={1.7} /></div>
-    <h2>保存你的第一个账号</h2>
-    <p className="muted">添加登录信息，或从浏览器导出的 CSV 文件导入。</p>
+    <h2>{t.firstAccount}</h2>
+    <p className="muted">{t.firstHelp}</p>
     <div className="actions">
-      <button className="primary" onClick={create}><Plus size={17} />新增账号</button>
-      <button onClick={importFile}><ArrowUpFromLine size={16} />导入文件</button>
+      <button className="primary" onClick={create}><Plus size={17} />{t.addAccount}</button>
+      <button onClick={importFile}><ArrowUpFromLine size={16} />{t.importFile}</button>
     </div>
   </div>
 }
 
-function filteredEntries(view: View, state: State, mode: Mode, query: string): Account[] {
+function filteredEntries(view: View, state: State, mode: Mode, query: string, locale: string, t: Messages): Account[] {
   const byId = new Map(state.entries.map(a => [a.id, a]))
   const ids = view === 'all' ? state.layout.allIds : state.layout.favoriteIds
   const lower = query.trim().toLowerCase()
@@ -73,19 +75,23 @@ function filteredEntries(view: View, state: State, mode: Mode, query: string): A
       .some(v => v.toLowerCase().includes(lower))) continue
     items.push(a)
   }
-  if (mode === 'nameAsc') items.sort((a, b) => collator.compare(accountName(a), accountName(b)))
+  if (mode === 'nameAsc') {
+    const collator = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' })
+    items.sort((a, b) => collator.compare(accountName(a, t), accountName(b, t)))
+  }
   if (mode === 'updatedDesc') items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
   return items
 }
 
 function Vault({ initial, lock }: { initial: State; lock: () => void }) {
+  const { locale, t } = useLanguage()
   const [state, setState] = useState(initial)
   const [view, setView] = useState<View>('all')
   const [selected, setSelected] = useState<string>()
   const [details, setDetails] = useState(false)
   const [panel, setPanel] = useState<Panel>()
   const [query, setQuery] = useState('')
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<{ locale: string; text: string }>()
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 780px)').matches)
   const [obscured, setObscured] = useState(false)
   const search = useRef<HTMLInputElement>(null)
@@ -94,15 +100,16 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
   const { busy, error, run } = useAction()
   const { layout } = state
   const mode: Mode = view === 'all' ? layout.allMode : layout.favoritesMode
-  const entries = useMemo(() => filteredEntries(view, state, mode, query), [view, state, mode, query])
+  const entries = useMemo(() => filteredEntries(view, state, mode, query, locale, t),
+    [view, state, mode, query, locale, t])
   const favoriteIds = useMemo(() => new Set(layout.favoriteIds), [layout])
   const account = entries.find(a => a.id === selected) ?? entries[0]
   const reorder = mode === 'manual' && !query.trim()
   const showDetails = !compact || details
   function notify(text: string) {
-    setMessage(text)
+    setMessage({ locale, text })
     window.clearTimeout(flash.current)
-    flash.current = window.setTimeout(() => setMessage(''), 3200)
+    flash.current = window.setTimeout(() => setMessage(undefined), 3200)
   }
   useEffect(() => {
     const media = window.matchMedia('(max-width: 780px)')
@@ -234,7 +241,7 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     void run(async () => {
       setState(await api.favorite(a.id, on))
       if (!on && view === 'favorites' && a.id === account?.id) setDetails(false)
-      notify(on ? '已加入收藏' : '已取消收藏')
+      notify(on ? t.addedFavorite : t.removedFavorite)
     })
   }
   function move(index: number, step: number) {
@@ -245,83 +252,88 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
     ;[ids[index], ids[target]] = [ids[target], ids[index]]
     void run(async () => {
       setState(await api.order(view, ids))
-      notify('已移到第 ' + (target + 1) + ' 位')
+      notify(t.moved(target + 1))
     })
   }
   return <div className={'shell' + (obscured ? ' obscured' : '')}>
     <header className="toolbar">
       <Brand />
       <div className="row">
-        <button className="ghost" title="导入账号" aria-label="导入账号" disabled={busy} onClick={() => setPanel('import')}>
-          <ArrowUpFromLine size={17} /><span>导入</span>
+        <LanguageSwitch onSwitch={() => {
+          // The first account can change when the collation order changes.
+          if (showDetails && account) setSelected(account.id)
+          setMessage(undefined)
+        }} />
+        <button className="ghost" title={t.importAccounts} aria-label={t.importAccounts} disabled={busy} onClick={() => setPanel('import')}>
+          <ArrowUpFromLine size={17} /><span>{t.import}</span>
         </button>
-        <button className="ghost" title="导出全部账号" aria-label="导出全部账号" disabled={busy || !state.entries.length}
-          onClick={() => setPanel('export')}><ArrowDownToLine size={17} /><span>导出</span></button>
-        <button className="ghost" title="修改主密码" aria-label="修改主密码" disabled={busy}
-          onClick={() => setPanel('master')}><KeyRound size={17} /><span>修改主密码</span></button>
-        <button aria-label="锁定密码本" title="锁定密码本" onClick={lock}><LockKeyhole size={16} /><span>锁定</span></button>
+        <button className="ghost" title={t.exportAll} aria-label={t.exportAll} disabled={busy || !state.entries.length}
+          onClick={() => setPanel('export')}><ArrowDownToLine size={17} /><span>{t.export}</span></button>
+        <button className="ghost" title={t.changeMaster} aria-label={t.changeMaster} disabled={busy}
+          onClick={() => setPanel('master')}><KeyRound size={17} /><span>{t.changeMaster}</span></button>
+        <button aria-label={t.lockVault} title={t.lockVault} onClick={lock}><LockKeyhole size={16} /><span>{t.lock}</span></button>
       </div>
     </header>
-    {error && <Notice message={error} />}
+    {error && <Notice code={error} />}
     <main className="workspace">
-      <section className="sidebar" hidden={compact && details} aria-label="账号列表">
+      <section className="sidebar" hidden={compact && details} aria-label={t.accountList}>
         <div className="list-head">
           <div className="row between">
-            <h2>我的账号</h2>
-            <button className="primary" disabled={busy} onClick={() => setPanel('new')}><Plus size={16} />新增</button>
+            <h2>{t.myAccounts}</h2>
+            <button className="primary" disabled={busy} onClick={() => setPanel('new')}><Plus size={16} />{t.new}</button>
           </div>
           <div className="search">
             <Search size={17} />
-            <input ref={search} aria-label="搜索账号" placeholder="搜索名称、网址或联系方式" spellCheck={false}
+            <input ref={search} aria-label={t.searchAccounts} placeholder={t.searchHint} spellCheck={false}
               autoComplete="off" autoCapitalize="none" value={query} onChange={e => setQuery(e.target.value)} />
-            {query && <button className="icon" aria-label="清空搜索" onClick={() => setQuery('')}><X size={16} /></button>}
+            {query && <button className="icon" aria-label={t.clearSearch} onClick={() => setQuery('')}><X size={16} /></button>}
           </div>
           <div className="row between list-controls">
-            <nav aria-label="切换列表">
-              <button aria-pressed={view === 'all'} onClick={() => switchView('all')}>全部 <span>{layout.allIds.length}</span></button>
-              <button aria-pressed={view === 'favorites'} onClick={() => switchView('favorites')}>收藏 <span>{layout.favoriteIds.length}</span></button>
+            <nav aria-label={t.switchList}>
+              <button aria-pressed={view === 'all'} onClick={() => switchView('all')}>{t.all} <span>{layout.allIds.length}</span></button>
+              <button aria-pressed={view === 'favorites'} onClick={() => switchView('favorites')}>{t.favorites} <span>{layout.favoriteIds.length}</span></button>
             </nav>
             <label className="sort"><ArrowUpDown size={13} />
-              <select value={mode} disabled={busy} aria-label="当前列表排序" onChange={e => {
+              <select value={mode} disabled={busy} aria-label={t.sortList} onChange={e => {
                 const choice = e.target.value as Mode
                 void run(async () => setState(await api.sort(view, choice)))
               }}>
-                <option value="manual">手动排序</option>
-                <option value="nameAsc">名称升序</option>
-                <option value="updatedDesc">最近更新</option>
+                <option value="manual">{t.manual}</option>
+                <option value="nameAsc">{t.byName}</option>
+                <option value="updatedDesc">{t.byDate}</option>
               </select>
             </label>
           </div>
-          {query.trim() && <small>匹配 {entries.length} 条 · 搜索时暂停调序</small>}
+          {query.trim() && <small>{t.matches(entries.length)}</small>}
         </div>
         <div className="account-list">
           {entries.map((a, index) => {
             const marked = favoriteIds.has(a.id)
-            const name = accountName(a)
+            const name = accountName(a, t)
             const active = !compact && account?.id === a.id
             return <div className={'list-row' + (active ? ' active' : '')} key={a.id}>
               <button className={'icon star' + (marked ? ' marked' : '')} disabled={busy}
-                title={marked ? '取消收藏' : '加入收藏'} aria-label={(marked ? '取消收藏 ' : '收藏 ') + name}
+                title={marked ? t.unfavorite : t.favorite} aria-label={marked ? t.unfavoriteName(name) : t.favoriteName(name)}
                 aria-pressed={marked} onClick={() => toggle(a)}><Star size={17} fill={marked ? 'currentColor' : 'none'} /></button>
               <button className="select-entry" aria-current={active} onClick={() => { setSelected(a.id); setDetails(true) }}>
-                <strong>{name}</strong><span>{[a.username, a.email, a.phone, a.urls[0]].find(v => v && v !== name) || '查看详情'}</span>
+                <strong>{name}</strong><span>{[a.username, a.email, a.phone, a.urls[0]].find(v => v && v !== name) || t.viewDetails}</span>
               </button>
               {mode === 'manual' && <div className="moves">
-                <button className="icon" aria-label={'上移 ' + name} title="上移" disabled={!reorder || busy || index === 0}
+                <button className="icon" aria-label={t.upName(name)} title={t.up} disabled={!reorder || busy || index === 0}
                   onClick={() => move(index, -1)}><ArrowUp size={15}/></button>
-                <button className="icon" aria-label={'下移 ' + name} title="下移" disabled={!reorder || busy || index === entries.length - 1}
+                <button className="icon" aria-label={t.downName(name)} title={t.down} disabled={!reorder || busy || index === entries.length - 1}
                   onClick={() => move(index, 1)}><ArrowDown size={15}/></button>
               </div>}
             </div>
           })}
           {!entries.length && <div className="list-empty muted">
-            {query.trim() ? '没有匹配的账号' : view === 'favorites' ? '点击账号旁的星标即可收藏' :
-              compact ? <Empty create={() => setPanel('new')} importFile={() => setPanel('import')} /> : '还没有账号'}
+            {query.trim() ? t.noMatches : view === 'favorites' ? t.starHint :
+              compact ? <Empty create={() => setPanel('new')} importFile={() => setPanel('import')} /> : t.noAccounts}
           </div>}
         </div>
-        <footer className="side-note"><ShieldCheck size={15} />本机加密 · 闲置 5 分钟后锁定</footer>
+        <footer className="side-note"><ShieldCheck size={15} />{t.autoLock}</footer>
       </section>
-      {showDetails && <section className="detail-pane" aria-label="账号详情">
+      {showDetails && <section className="detail-pane" aria-label={t.details}>
         {account ? !panel && <AccountDetails account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
           favorite={favoriteIds.has(account.id)} onFavorite={() => toggle(account)} onBack={() => setDetails(false)}
           edit={() => setPanel('edit')} remove={() => setPanel('remove')} exportOne={() => setPanel('exportOne')}
@@ -329,12 +341,12 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
           !state.entries.length ? <Empty create={() => setPanel('new')} importFile={() => setPanel('import')} /> :
           <div className="empty">
             <div className="empty-symbol">{query.trim() ? <Search size={28} /> : <Star size={28} />}</div>
-            <h2>{query.trim() ? '没有匹配的账号' : '还没有收藏'}</h2>
-            <button onClick={() => { setQuery(''); switchView('all') }}>查看全部账号</button>
+            <h2>{query.trim() ? t.noMatches : t.noFavorites}</h2>
+            <button onClick={() => { setQuery(''); switchView('all') }}>{t.viewAll}</button>
           </div>}
       </section>}
     </main>
-    {message && <div className="toast" role="status"><CheckCircle2 size={16}/>{message}</div>}
+    {message?.locale === locale && <div className="toast" role="status"><CheckCircle2 size={16}/>{message.text}</div>}
     {panel === 'master' && <ChangeMaster cancel={close} lock={lock} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} accounts={state.entries} account={panel === 'edit' ? account : undefined} />}
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
@@ -348,15 +360,16 @@ function Vault({ initial, lock }: { initial: State; lock: () => void }) {
 }
 
 export default function App() {
+  const { t } = useLanguage()
   const [status, setStatus] = useState<'loading' | 'empty' | 'locked' | 'error'>('loading')
   const [initial, setInitial] = useState<State>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ErrorCode>()
   const [retry, setRetry] = useState(0)
   const locking = useRef(false)
   const generation = useRef(0)
 
   const failed = useCallback((e: unknown) => {
-    setError(errorText(e)); setStatus('error')
+    setError(errorCode(e)); setStatus('error')
   }, [])
   const check = useCallback(async () => {
     const token = generation.current
@@ -387,7 +400,7 @@ export default function App() {
     void Promise.all(subscriptions).then(() => {
       if (active) void check()
     }).catch(() => {
-      if (active) failed(new Error('无法监听系统锁定事件。请在 Secret Vault 应用中重试。'))
+      if (active) failed(new VaultError('EVENTS'))
     })
     return () => {
       active = false
@@ -406,8 +419,8 @@ export default function App() {
   }
   return <main className="center-screen">
     {status === 'error'
-      ? <section className="welcome"><Brand /><div className="stack">
-        <Notice message={error} /><button onClick={() => { setStatus('loading'); setRetry(n => n + 1) }}>重试</button>
+      ? <section className="welcome"><div className="row between welcome-brand"><Brand /><LanguageSwitch /></div><div className="stack">
+        <Notice code={error} /><button onClick={() => { setStatus('loading'); setRetry(n => n + 1) }}>{t.retry}</button>
       </div></section> : <Brand />}
   </main>
 }
