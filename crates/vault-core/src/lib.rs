@@ -141,4 +141,4 @@ pub struct ImportResult {
 
 mod records;
 mod vault;
-pub use vault::{Vault, ViewGrant};
+pub use vault::{ImportOutcome, ImportPreview, Vault, ViewGrant};

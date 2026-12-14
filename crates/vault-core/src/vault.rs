@@ -16,6 +16,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
 mod edit;
+mod import;
+pub use import::{ImportOutcome, ImportPreview};
 mod view;
 pub use view::ViewGrant;
 
@@ -44,6 +46,7 @@ pub struct Vault {
 
 struct Session {
     version: String,
+    pending: Option<import::Pending>,
     snapshot: Snapshot,
     daily: Daily,
     last: Instant,
@@ -178,6 +181,7 @@ impl Vault {
         self.store.commit(None, &snapshot)?;
         self.initialized = true;
         self.active = Some(Session {
+            pending: None,
             version,
             daily,
             snapshot,
@@ -191,6 +195,7 @@ impl Vault {
         let snapshot = self.store.load()?.ok_or(Error::Invalid)?;
         let daily = crypto::unlock(&snapshot.header, master)?;
         let session = Session {
+            pending: None,
             version: random_id()?,
             daily,
             snapshot,
@@ -230,6 +235,7 @@ impl Vault {
         state.version = random_id()?;
         let session = self.active.as_mut().ok_or(Error::Locked)?;
         self.store.commit(Some(&session.snapshot), &next)?;
+        session.pending = None;
         session.version = state.version.clone();
         session.snapshot = next;
         Ok(state)
@@ -537,80 +543,7 @@ impl Vault {
         password: Option<&str>,
         check: impl Fn() -> Result<()>,
     ) -> Result<ImportResult> {
-        let s = self.session()?;
-        check()?;
-        let (entries, source, mut skipped) = parse_import(bytes, password)?;
-        let codec = s.codec();
-        let mut next = s.snapshot.clone();
-        let mut layout = codec.layout(&next)?;
-        let mut known = layout
-            .all_ids
-            .iter()
-            .map(|id| s.entry(id))
-            .collect::<Result<Vec<_>>>()?;
-        let mut added = HashSet::new();
-        let mut csv_ids = Vec::new();
-        let mut accepted = Vec::new();
-        let now = timestamp()?;
-        for mut entry in entries {
-            check()?;
-            // Preserve deliberately distinct records within a full JSON transfer.
-            // Browser CSV has no IDs, so compare each row with prior rows as well.
-            if known.iter().any(|e| transfer::conflicts(e, &entry)) {
-                skipped += 1;
-                continue;
-            }
-            if source.is_none() {
-                entry.id = random_id()?;
-                entry.created_at = now.clone();
-                entry.updated_at = now.clone();
-                csv_ids.push(entry.id.clone());
-            }
-            if next.entries.contains_key(&key(&entry.id)?) {
-                return Err(Error::Conflict);
-            }
-            if !added.insert(entry.id.clone()) {
-                return Err(Error::Conflict);
-            }
-            if source.is_none() {
-                known.push(entry.clone());
-            }
-            accepted.push(entry);
-        }
-        for mut entry in accepted {
-            check()?;
-            detach_links(&mut entry, |target| added.contains(target));
-            codec.seal_fields(&mut entry)?;
-            codec.write(&mut next, &entry)?;
-        }
-        if let Some(source) = source {
-            if layout.all_ids.is_empty() {
-                layout.all_mode = source.all_mode;
-                layout.favorites_mode = source.favorites_mode;
-            }
-            layout
-                .all_ids
-                .extend(source.all_ids.into_iter().filter(|id| added.contains(id)));
-            layout.favorite_ids.extend(
-                source
-                    .favorite_ids
-                    .into_iter()
-                    .filter(|id| added.contains(id)),
-            );
-        } else {
-            layout.all_ids.extend(csv_ids);
-        }
-        check()?;
-        let state = if added.is_empty() {
-            self.list()?
-        } else {
-            self.commit(next, Some(layout))?
-        };
-        Ok(ImportResult {
-            state,
-            added: added.len(),
-            skipped,
-        })
+        self.direct_import(bytes, password, check)
     }
 }
 
@@ -623,27 +556,6 @@ fn list_parts<'a>(
         "favorites" => Ok((&mut layout.favorite_ids, &mut layout.favorites_mode)),
         _ => Err(Error::Invalid),
     }
-}
-
-fn parse_import(
-    bytes: &[u8],
-    password: Option<&str>,
-) -> Result<(Vec<Entry>, Option<Layout>, usize)> {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let doc = if bytes.starts_with(b"PVLTFILE") {
-        let decrypted = crypto::decrypt_transfer(password.ok_or(Error::Auth)?, bytes)?;
-        transfer::parse_json(&decrypted)?
-    } else {
-        if bytes.len() > MAX_BYTES || password.is_some_and(|p| !p.is_empty()) {
-            return Err(Error::Invalid);
-        }
-        if !bytes.trim_ascii_start().starts_with(b"{") {
-            let (rows, count) = transfer::parse_csv(bytes)?;
-            return Ok((rows, None, count));
-        }
-        transfer::parse_json(bytes)?
-    };
-    Ok((doc.entries, Some(doc.layout), 0))
 }
 
 #[cfg(test)]

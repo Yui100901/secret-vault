@@ -126,6 +126,13 @@ try {
             return state
           case 'touch':
             return
+          case 'confirmImport':
+            fixture.decision = r
+            return {state,added:2,skipped:0}
+          case 'dismissImport': return
+          case 'exportFile':
+            fixture.exported = r
+            return
           case 'importFile':
             if (fixture.importResult) return {state, ...fixture.importResult}
             await new Promise((res, rej) => (fixture.cancel = () => rej('CANCELLED')))

@@ -698,3 +698,119 @@ fn confirmation_is_scoped_to_session_state_and_real_disk() -> Result<()> {
     assert_eq!(second.list()?.layout.favorite_ids[0], *id);
     Ok(())
 }
+
+#[test]
+fn review_csv_mapping_conflicts_and_selection() -> Result<()> {
+    use vault_core::ImportOutcome::{Done, Review};
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("review"))?;
+    let version = v.create(MASTER)?.version;
+    let csv = include_bytes!("fixtures/csv/01-chromium.csv");
+    let Review(plan) = v.preview_import(&version, csv, None, || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!((plan.total, plan.added), (6, 3));
+    assert_eq!(
+        plan.issues
+            .iter()
+            .map(|p| (p.row, p.reason))
+            .collect::<Vec<_>>(),
+        [(4, "duplicate"), (5, "conflict"), (6, "invalid")]
+    );
+    excludes(
+        &serde_json::to_vec(&plan).unwrap(),
+        &["test,only", "TEST_ONLY", "000042", "第一行"],
+    );
+    assert!(v.list()?.entries.is_empty());
+    assert!(v
+        .confirm_import(&plan.token, None, &[4], || Ok(()))
+        .is_err());
+    let Done(done) = v.confirm_import(&plan.token, None, &[5], || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!(done.added, 4);
+    assert!(v.confirm_import(&plan.token, None, &[], || Ok(())).is_err());
+    let unknown = include_bytes!("fixtures/csv/05-needs-mapping.csv");
+    let Review(map) = v.preview_import(&done.state.version, unknown, None, || Ok(()))? else {
+        panic!()
+    };
+    let Review(review) = v.confirm_import(&map.token, map.mapping.as_deref(), &[], || Ok(()))?
+    else {
+        panic!()
+    };
+    assert_eq!(review.added, 1);
+    assert_eq!(v.list()?.entries.len(), 4);
+    let Done(done) = v.confirm_import(&review.token, None, &[], || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!(done.state.entries[4].name, "自定义格式");
+    let Review(stale) = v.preview_import(&done.state.version, csv, None, || Ok(()))? else {
+        panic!()
+    };
+    v.favorite(&done.state.layout.all_ids[0], true)?;
+    assert!(v
+        .confirm_import(&stale.token, None, &[], || Ok(()))
+        .is_err());
+    let ids = &done.state.layout.all_ids;
+    v.favorite(&ids[2], true)?;
+    let selected = [ids[0].clone(), ids[2].clone()];
+    let bytes = v.export("json", MASTER, None, Some(&selected))?;
+    excludes(&bytes, &[&ids[1], "TEST_ONLY_B"]);
+    let mut into = Vault::open(&dir.path().join("target"))?;
+    into.create(MASTER)?;
+    let x = into.save(account(), None, None)?.layout.all_ids[0].clone();
+    into.favorite(&x, true)?;
+    let state = into.import(&bytes, None)?.state;
+    assert_eq!(
+        state.layout.all_ids,
+        [x.clone(), ids[0].clone(), ids[2].clone()]
+    );
+    assert_eq!(
+        state.layout.favorite_ids,
+        [x, ids[0].clone(), ids[2].clone()]
+    );
+    Ok(())
+}
+
+#[test]
+fn import_duplicate_pairs_map_links_to_new_ids() -> Result<()> {
+    use vault_core::{
+        ImportOutcome::{Done, Review},
+        LoginLink,
+    };
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("pairs"))?;
+    v.create(MASTER)?;
+    let provider = v.save(account(), None, None)?.layout.all_ids[0].clone();
+    let mut site = Draft::default();
+    site.login_links.push(LoginLink {
+        provider: "GitHub".into(),
+        account_id: Some(provider.clone()),
+    });
+    let s = v.save(site, None, None)?;
+    let data = v.export("encrypted", MASTER, Some(WRONG), None)?;
+    let Review(plan) = v.preview_import(&s.version, &data, Some(WRONG), || Ok(()))? else {
+        panic!()
+    };
+    let Done(r) = v.confirm_import(&plan.token, None, &[1, 2], || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!(r.added, 2);
+    assert_ne!(r.state.layout.all_ids[2], provider);
+    assert_eq!(
+        r.state.entries[3].login_links[0].account_id.as_ref(),
+        Some(&r.state.layout.all_ids[2])
+    );
+    assert_eq!(
+        r.state.entries[1].login_links[0].account_id.as_ref(),
+        Some(&provider)
+    );
+    let Review(plan) = v.preview_import(&r.state.version, &data, Some(WRONG), || Ok(()))? else {
+        panic!()
+    };
+    let Done(r) = v.confirm_import(&plan.token, None, &[2], || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!(r.state.entries[4].login_links[0].account_id, None);
+    Ok(())
+}
