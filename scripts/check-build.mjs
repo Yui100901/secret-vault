@@ -6,32 +6,39 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { buildVersion, checkNextBuild } from './build-version.mjs'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const read = file => readFileSync(file, 'utf8')
-const json = file => JSON.parse(read(file))
-const { version } = json('package.json')
-const { bundleVersion } = json('src-tauri/tauri.macos.conf.json').bundle.macOS
-assert.match(version, /^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/)
-assert.equal(json('src-tauri/tauri.conf.json').version, version)
-assert.match(bundleVersion, /^[1-9]\d*$/)
-for (const [name, dir, locks] of [
-  ['secret-vault', 'src-tauri', ['src-tauri/Cargo.lock']],
-  ['vault-core', 'crates/vault-core', ['Cargo.lock', 'src-tauri/Cargo.lock']],
-]) {
-  const pattern = new RegExp('^name = "' + name + '"\\r?\\nversion = "([^"]+)"', 'm')
-  for (const file of [dir + '/Cargo.toml', ...locks]) {
-    assert.equal(read(file).match(pattern)?.[1], version, file + ' version mismatch: ' + name)
-  }
-}
-
-const [commit, tree] = execFileSync('git', ['rev-parse', 'HEAD', 'HEAD^{tree}'],
-  { encoding: 'utf8' }).trim().split(/\r?\n/)
+const { values, positionals } = parseArgs({
+  options: { previous: { type: 'string' } },
+  allowPositionals: true,
+})
+assert(positionals.length <= 1, 'Expected at most one platform')
+const [platform] = positionals
+const current = buildVersion(read)
+const { version, bundleVersion, versionCode } = current
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+const [commit, tree] = git('rev-parse', 'HEAD', 'HEAD^{tree}').trim().split(/\r?\n/)
 const lines = [
   '### Secret Vault v' + version + ' · build evidence',
-  'Commit `' + commit + '` · tree `' + tree + '` · macOS build ' + bundleVersion,
+  'Commit `' + commit + '` · tree `' + tree + '` · macOS build ' + bundleVersion + ' · Android versionCode ' + versionCode,
 ]
-const platform = process.argv[2]
+if (values.previous !== undefined) {
+  // Resolve once. Read only data from that commit, never run historical scripts.
+  assert(values.previous, 'Expected a previous release ref')
+  let sha
+  try {
+    sha = git('rev-parse', '--verify', '--quiet', '--end-of-options', values.previous + '^{commit}').trim()
+  } catch {
+    throw new Error('Previous release unavailable. Fetch the specified commit or tag before comparing builds.')
+  }
+  const previous = buildVersion(file => git('show', sha + ':' + file))
+  checkNextBuild(current, previous)
+  lines.push('Previous v' + previous.version + ' · commit `' + sha + '` · macOS build ' +
+    previous.bundleVersion + ' · Android versionCode ' + previous.versionCode)
+}
 if (platform) {
   const platforms = {
     windows: ['windows-x64', ['-setup.exe'], 'unsigned'],

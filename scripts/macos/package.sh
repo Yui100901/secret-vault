@@ -34,6 +34,10 @@ if [[ "${1:-}" == --with-baseline ]]; then
 fi
 
 build_app
+info="$app/Contents/Info.plist"
+build=$(node -p 'require("./src-tauri/tauri.macos.conf.json").bundle.macOS.bundleVersion')
+[[ $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" ]]
+[[ $(plutil -extract CFBundleVersion raw "$info") == "$build" ]]
 mkdir -p "$dest"
 ditto "$app" "$stage/Secret Vault.app"
 ln -s /Applications "$stage/Applications"

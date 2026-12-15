@@ -17,8 +17,8 @@ if (process.argv.slice(2).some(arg => !['--prepare', '--emulator'].includes(arg)
 const root = fileURLToPath(new URL('../../', import.meta.url))
 process.chdir(root)
 const read = path => readFileSync(path, 'utf8')
-const { identifier, version } = JSON.parse(read('src-tauri/tauri.conf.json'))
-const { minSdkVersion } = JSON.parse(read('src-tauri/tauri.android.conf.json')).bundle.android
+const { identifier, version, bundle } = JSON.parse(read('src-tauri/tauri.conf.json'))
+const android = { ...bundle.android, ...JSON.parse(read('src-tauri/tauri.android.conf.json')).bundle.android }
 if (version !== JSON.parse(read('package.json')).version) throw new Error('Update the Android version')
 const x86 = process.argv.includes('--emulator')
 const target = x86 ? 'x86_64' : 'aarch64'
@@ -101,7 +101,7 @@ function build() {
   const dump = (...args) => execFileSync(exe('aapt'), ['dump', ...args], { encoding: 'utf8' })
   const info = dump('badging', apk)
   const manifest = dump('xmltree', apk, 'AndroidManifest.xml')
-  const code = checkApk(info, manifest, { identifier, version, minSdkVersion, abi })
+  const code = checkApk(info, manifest, { identifier, version, android, abi })
   console.log('Unsigned APK for separate review', unsigned, 'versionCode', code, 'SHA-256',
     createHash('sha256').update(readFileSync(unsigned)).digest('hex'))
   const hash = createHash('sha256').update(readFileSync(apk)).digest('hex')

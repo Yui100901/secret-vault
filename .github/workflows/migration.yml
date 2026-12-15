@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/migration.yml'
       - 'crates/vault-core/**'
+      - 'Cargo.toml'
       - 'Cargo.lock'
 
 permissions:

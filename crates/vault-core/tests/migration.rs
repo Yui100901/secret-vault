@@ -166,6 +166,48 @@ fn linked() -> Vec<u8> {
 }
 
 #[test]
+fn clock_rollback_preserves_transfer_after_edits_and_provider_removal() -> Result<()> {
+    // Fractional seconds must be compared as instants. A trailing 'Z' sorts
+    // after '.', even though the whole second precedes the fractional instant.
+    let created = "2099-01-01T00:00:00Z";
+    let updated = "2099-01-01T00:00:00.125Z";
+    let mut doc: Value = serde_json::from_slice(&linked()).unwrap();
+    for i in [1, 2] {
+        doc["entries"][i]["createdAt"] = json!(created);
+        doc["entries"][i]["updatedAt"] = json!(updated);
+    }
+    let mut source = Vault::open(std::path::Path::new(":memory:"))?;
+    source.create(SOURCE)?;
+    let ids = source
+        .import(&serde_json::to_vec(&doc).unwrap(), None)?
+        .state
+        .layout
+        .all_ids;
+    let mut edit = Draft::default();
+    edit.username = "edited".into();
+    source.save(edit, Some(&ids[1]), None)?;
+    source.remove(&ids[0], SOURCE)?;
+    let expected = document(&mut source, SOURCE)?;
+    assert_eq!(expected["entries"][0]["username"], "edited");
+    assert_eq!(
+        expected["entries"][1]["loginLinks"][0],
+        json!({"provider":"GitHub","accountId":null})
+    );
+    for i in [0, 1] {
+        assert_eq!(expected["entries"][i]["createdAt"], created);
+        assert_eq!(expected["entries"][i]["updatedAt"], updated);
+    }
+    for (format, password) in [("json", None), ("encrypted", Some(FILE))] {
+        let bytes = source.export(format, SOURCE, password, None)?;
+        let mut target = Vault::open(std::path::Path::new(":memory:"))?;
+        target.create(TARGET)?;
+        assert_eq!(target.import(&bytes, password)?.added, 2);
+        assert!(document(&mut target, TARGET)? == expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn transfer_scope_passwords_and_layout_survive_restart() -> Result<()> {
     let dir = tempdir().unwrap();
     let mut src = Vault::open(&dir.path().join("source"))?;

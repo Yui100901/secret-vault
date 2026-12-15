@@ -768,7 +768,9 @@ fn dispatch(
     let write = |text: &str| app.clipboard().write_secret(text).map_err(|_| Error::Io);
     bridge.run(epoch, transition, |v| match request {
         Request::Status => Ok(Reply::Status(v.status())),
-        Request::Create { master } => v.create(&master).map(Reply::State),
+        Request::Create { master } => v
+            .create_checked(&master, || bridge.check(epoch))
+            .map(Reply::State),
         Request::Unlock { master } => v.unlock(&master).map(Reply::State),
         Request::ChangeMaster {
             version,
@@ -845,9 +847,15 @@ fn dispatch(
             v.remove_checked(&id, &master, || bridge.check(epoch))
                 .map(Reply::State)
         }
-        Request::Favorite { id, enabled } => v.favorite(&id, enabled).map(Reply::State),
-        Request::Order { view, ids } => v.order(&view, ids).map(Reply::State),
-        Request::Sort { view, mode } => v.sort(&view, &mode).map(Reply::State),
+        Request::Favorite { id, enabled } => v
+            .favorite_checked(&id, enabled, || bridge.check(epoch))
+            .map(Reply::State),
+        Request::Order { view, ids } => v
+            .order_checked(&view, ids, || bridge.check(epoch))
+            .map(Reply::State),
+        Request::Sort { view, mode } => v
+            .sort_checked(&view, &mode, || bridge.check(epoch))
+            .map(Reply::State),
         Request::Reveal { id, field, master } => {
             bridge.check_view(ticket)?;
             let value = v.show(&id, &field, &master)?;

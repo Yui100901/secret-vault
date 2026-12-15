@@ -124,7 +124,8 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn commit(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> Result<()> {
+    #[cfg(test)]
+    fn commit(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> Result<()> {
         self.commit_checked(old, new, || Ok(()))
     }
 
