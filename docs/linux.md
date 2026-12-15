@@ -75,4 +75,4 @@ bash scripts/linux/package.sh --release
 
 私钥应有独立加密备份，离线保存并定期做恢复演练。常规轮换时用旧密钥签署新指纹及生效版本，保留旧公钥用于历史包核验。怀疑密钥泄露时立即暂停分发，公开受影响版本，通过独立渠道确认替代公钥并用新版本重新签发。
 
-`bash scripts/linux/test-manifest.sh` 仅使用临时密钥和空测试包，覆盖错误身份、缺失文件、篡改、错误文件名和重复分发等情况。隔离的托管安装测试可用 `bash scripts/linux/smoke.sh --release` 对签名目录先验签再安装，需预备测试基线和验证公钥。真实签名、干净系统安装、X11 和 Wayland 结果分别回填 [#22](https://github.com/Yui100901/secret-vault/issues/22) 与 [#56](https://github.com/Yui100901/secret-vault/issues/56)。
+`bash scripts/linux/test-manifest.sh` 仅使用临时密钥和空测试包，覆盖错误身份、私钥权限过宽、文件缺失或篡改、错误文件名和重复分发。即使签名有效，清单包含多条记录或 DEB 内部包名不符也需拒绝。隔离的托管安装测试可用 `bash scripts/linux/smoke.sh --release` 对签名目录先验签再安装，需预备测试基线和验证公钥。真实签名、干净系统安装、X11 和 Wayland 结果分别回填 [#22](https://github.com/Yui100901/secret-vault/issues/22) 与 [#56](https://github.com/Yui100901/secret-vault/issues/56)。

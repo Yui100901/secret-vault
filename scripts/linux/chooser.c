@@ -1,10 +1,19 @@
 // GTK 3 test module, built only on the isolated Wayland runner. Operates the
-// real native dialog. No application API, file I/O or WebView access.
+// real native dialog. No application API, file contents or WebView access.
 #include <gtk/gtk.h>
 
 static gboolean choose_fixture(gpointer unused) {
     (void)unused;
-    static const char *files[] = {"all.json", "01-chromium.csv", "transfer.pvault"};
+    // Mirror the cases in ui.py. Select by absolute path, never by list order.
+    static const char *files[] = {
+        "05-needs-mapping.csv",
+        "01-chromium.csv", "02-edge-like.csv", "03-firefox.csv", "04-aliases.csv",
+        "05-needs-mapping.csv",
+        "01-chromium.csv", "02-edge-like.csv", "03-firefox.csv", "04-aliases.csv",
+        "all.json", "transfer.pvault", "original.svault",
+        "before-cancel.svault", "original.svault", "original.svault",
+        "before-replace.svault", "original.svault"
+    };
     static guint index = 0;
     if (index == G_N_ELEMENTS(files))
         return G_SOURCE_REMOVE;
@@ -16,8 +25,10 @@ static gboolean choose_fixture(gpointer unused) {
 
         GtkFileChooser *picker = GTK_FILE_CHOOSER(item->data);
         GtkFileChooserAction action = gtk_file_chooser_get_action(picker);
-        g_assert(action == (index == 2 ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN));
         g_autofree char *path = g_build_filename(g_get_home_dir(), files[index], NULL);
+        // The harness pre-stages every input. Outputs always use fresh names.
+        gboolean input = g_file_test(path, G_FILE_TEST_IS_REGULAR);
+        g_assert(action == (input ? GTK_FILE_CHOOSER_ACTION_OPEN : GTK_FILE_CHOOSER_ACTION_SAVE));
         if (!g_object_get_data(G_OBJECT(picker), "fixture-selected")) {
             if (action == GTK_FILE_CHOOSER_ACTION_SAVE) {
                 gtk_file_chooser_set_current_folder(picker, g_get_home_dir());

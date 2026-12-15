@@ -1,5 +1,5 @@
 import { SecretInput, customEdits, exactValue, useCustomFields } from './FieldEditor'
-import { ExportScope, ReviewRows } from './TransferReview'
+import { ExportScope, mappingError, ReviewRows } from './TransferReview'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, FileLock2, Plus, X } from 'lucide-react'
 import { api, VaultError, type Account, type Draft, type Format, type State, type ImportPreview } from './api'
@@ -111,6 +111,12 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
   const next = useRef(0)
   const [keys, setKeys] = useState<number[]>([])
   const [confirm, setConfirm] = useState(false)
+  function discardConfirmation(form: HTMLFormElement) {
+    if (!confirm) return
+    // Do not reuse a password entered for an earlier version of this draft.
+    takeValue(form, 'master')
+    setConfirm(false)
+  }
   const edit = !!account
   const changes = (draft: Draft) => !!account && !!(
     draft.clear.length || draft.removeKeys.length || draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && (draft.totp || totp.token)) ||
@@ -119,6 +125,12 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
   )
   return <Modal title={edit ? t.editAccount : t.addAccount} large onClose={cancel} busy={busy || totp.scanning}>
     <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+      onInput={e => {
+        if (!(e.target instanceof HTMLInputElement && e.target.name === 'master')) discardConfirmation(e.currentTarget)
+      }}
+      onClick={e => {
+        if (e.target instanceof Element && e.target.closest('button[type=button]')) discardConfirmation(e.currentTarget)
+      }}
       onSubmit={e => {
         e.preventDefault()
         if (totp.blocked) return
@@ -165,7 +177,8 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
         <label>{t.website}<textarea name="urls" rows={2} placeholder={t.websiteHint} defaultValue={account?.urls.join('\n')} /></label>
         <label>{t.aliases}<textarea name="aliases" rows={2} placeholder={t.aliasHint} defaultValue={account?.aliases.join('\n')} /></label>
       </div>
-      <LoginEditor links={links} accounts={accounts.filter(a => a.id !== account?.id)} change={setLinks}/>
+      <LoginEditor links={links} accounts={accounts.filter(a => a.id !== account?.id)}
+        change={next => { setConfirm(false); setLinks(next) }}/>
       <label>{t.note}<textarea name="note" rows={2} placeholder={t.noteHint} defaultValue={account?.note} /></label>
       <hr />
       <div>
@@ -233,6 +246,7 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
               {Array.from({length:count},(_,i) => <li key={i} className={removed.includes(i) ? 'pending-delete' : ''}>
                 <small>{i+1}</small>
                 {preview.view ? <span className="revealed" data-secret-output={'backup:'+i}/> : <span className="mask">••••••••</span>}
+                {preview.view?.usedBackups.has(i) && <small className="used-code">{t.usedCode}</small>}
                 <button type="button" aria-label={removed.includes(i) ? t.undoBackup(i + 1) : t.deleteBackup(i + 1)}
                   onClick={() => setRemoved(r => r.includes(i) ? r.filter(n => n !== i) : [...r,i])}>
                   {removed.includes(i) ? t.undo : t.delete}</button>
@@ -307,10 +321,12 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
   const noUrl=selected.filter(a=>!a.urls.length).length
   const noPassword=selected.filter(a=>a.urls.length&&!a.hasPassword).length
   const eligible=selected.length-(format==='csv'?noUrl+noPassword:0)
+  const cannotSubmit=exporting ? !eligible : !!plan?.mapping && !!mappingError(mapping)
   const title = plan?t.inspect:exporting ? account ? t.exportCurrent : t.exportAll : t.importAccounts
   return <Modal title={title} busy={busy} onClose={cancel}>
     <form className="dialog-body stack" autoComplete="off" onSubmit={e => {
       e.preventDefault()
+      if (cannotSubmit) return
       const form = e.currentTarget
       const password = takeValue(form, 'filePassword')
       const confirmation = takeValue(form, 'repeat')
@@ -365,7 +381,7 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
             {t.plaintextWarning}
           </p>}
         <small>{t.newFilename}</small>
-        <MasterInput label={t.verifyCurrent} />
+        <MasterInput key={JSON.stringify([format,...scope])} label={t.verifyCurrent} />
       </> : plan ? <ReviewRows {...{plan,accounts,keep,setKeep,mapping,setMapping,busy}}/> : <>
         <div className="row"><FileLock2 size={20}/><strong>{t.localOnly}</strong></div>
         <p>{t.formats}</p>
@@ -377,7 +393,7 @@ export function Transfer({ version, accounts, exporting, account, cancel, commit
       <Notice code={error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={cancel}>{t.cancel}</button>
-        <button className="primary" data-review={plan?"yes":undefined} disabled={busy||(exporting&&!eligible)}>
+        <button className="primary" data-review={plan?"yes":undefined} disabled={busy||cannotSubmit}>
           {exporting ? <ArrowDownToLine size={16}/> : <ArrowUpFromLine size={16}/>}
           {busy ? t.working : exporting ? t.verifyExport : plan?.mapping?t.checkMapping:plan?t.confirmImport:t.chooseImport}
         </button>

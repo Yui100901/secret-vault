@@ -153,12 +153,15 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
     return () => document.removeEventListener('vault-back', back)
   }, [view, clear])
 
+  function notifyCurrent(message: string) {
+    if (token === generation.current) notify(message)
+  }
   function copyShown(field:string, label:string) {
     if (!view) return
     void run(async () => {
       try {
         await api.copyVisible(account.id,field,view.token)
-        if (token === generation.current) notify(t.copiedField(label))
+        notifyCurrent(t.copiedField(label))
       } catch (err) {
         if (token !== generation.current) return
         clear()
@@ -177,7 +180,7 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       <button className="icon" title={t.copyField(label)} aria-label={t.copyField(label)} disabled={busy || disabled}
         onClick={() => void run(async () => {
           await api.copy(account.id, field, '')
-          notify(t.copiedField(label))
+          notifyCurrent(t.copiedField(label))
         })}><Copy size={16} /></button>
     </div>
   }
@@ -206,6 +209,7 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       {codes && showing && <ol className="backup-list">
         {Array.from({length: account.backupCount}, (_, i) =>
           <li key={i}><span className="revealed" data-secret-output={'backup:'+i}/>
+            {view?.usedBackups.has(i) && <small className="used-code">{t.usedCode}</small>}
             <button className="icon" disabled={busy || disabled} aria-label={t.copyBackup(i + 1)}
               onClick={() => copyShown('backup:'+i, t.backupCode)}><Copy size={16}/></button>
           </li>)}
@@ -242,7 +246,7 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
     <section className="group">
       {plain('username', t.username, account.username)}
       {account.hasPassword && secret('password', t.password)}
-      {account.hasTotp && focused && <Totp id={account.id} notify={notify} />}
+      {account.hasTotp && focused && <Totp id={account.id} notify={notifyCurrent} />}
       {account.urls.map((url, index) => plain('url:' + index, t.website + (account.urls.length > 1 ? ' ' + (index + 1) : ''), url))}
       {plain('email', t.email, account.email)}
       {plain('phone', t.phone, account.phone)}

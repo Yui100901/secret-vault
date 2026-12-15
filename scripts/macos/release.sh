@@ -26,6 +26,7 @@ cp "artifacts/macos/$version/$name.app.zip" "$stage/input.zip"
 ditto -x -k "$stage/input.zip" "$stage/input"
 app="$stage/input/Secret Vault.app"
 check_app "$app" "$version" test
+check_release_build "$app" "$version"
 codesign --force --options runtime --timestamp --sign "$SV_MAC_IDENTITY" "$app"
 check_developer_id "$app" com.yui100901.secretvault
 # ZIP containers cannot be stapled. Staple the app and then create both final containers.
@@ -43,4 +44,5 @@ check_developer_id "$dmg" com.yui100901.secretvault.dmg
 notarize "$dmg" "$dmg" "$stage/dmg-result.json"
 (cd "$out" && shasum -a 256 "$name.dmg" "$name.app.zip" > "$name.sha256")
 verify_release "$out" "$version"
+printf 'SV_MAC_MANIFEST_SHA256=%s\n' "$(shasum -a 256 < "$out/$name.sha256" | cut -d' ' -f1)"
 mv "$out" "$dest"

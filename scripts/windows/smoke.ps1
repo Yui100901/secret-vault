@@ -91,7 +91,11 @@ function Test-InstalledApp([string]$Phase) {
 
 $hashLine = (Get-Content -LiteralPath "$setup.sha256" -Raw).TrimEnd()
 Assert-Check ($hashLine -ceq "$(Get-Digest $setup)  $(Split-Path $setup -Leaf)") 'Installer SHA-256 and filename'
-Assert-Publisher (Get-AuthenticodeSignature -LiteralPath $setup) -Stable:$Stable
+if ($Stable) {
+    & "$PSScriptRoot/verify-release.ps1" -Path $setup
+} else {
+    Assert-Publisher (Get-AuthenticodeSignature -LiteralPath $setup)
+}
 Write-Host "PASS Installer signature policy (stable = $Stable)"
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("vault-" + [guid]::NewGuid()))).FullName
 

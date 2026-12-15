@@ -148,6 +148,137 @@ fn five_browser_files_classify_fourteen_rows_and_reimport_without_writes() -> Re
     Ok(())
 }
 
+#[test]
+fn mixed_csv_headers_need_confirmation_before_any_fields_are_discarded() -> Result<()> {
+    let mut v = Vault::open(std::path::Path::new(":memory:"))?;
+    let initial = v.create(TARGET)?;
+    // A single recognized username used to trigger automatic import, silently
+    // losing a localized password, URL, note and any unrecognized columns.
+    let bytes =
+        "名称,网址,username,密码,备注,custom\n邮箱,mail.example.test,user, 00042 ,私密,0123";
+    let Review(map) = v.preview_import(&initial.version, bytes.as_bytes(), None, || Ok(()))? else {
+        panic!("partially recognized headers need review")
+    };
+    let mut columns = map.mapping.unwrap();
+    assert_eq!(columns, ["name", "url", "username", "password", "note", ""]);
+    for bad in ["username", "unrecognized"] {
+        columns[5] = bad.into();
+        assert_eq!(
+            v.confirm_import(&map.token, Some(&columns), &[], || Ok(()))
+                .err(),
+            Some(Error::Invalid)
+        );
+        v.require_version(&initial.version)?;
+    }
+    columns[5] = "phone".into();
+    let Review(rows) = v.confirm_import(&map.token, Some(&columns), &[], || Ok(()))? else {
+        panic!()
+    };
+    v.require_version(&initial.version)?;
+    assert_eq!(rows.added, 1);
+    let Done(done) = v.confirm_import(&rows.token, None, &[], || Ok(()))? else {
+        panic!()
+    };
+    assert_eq!(done.added, 1);
+    let entry = &document(&mut v, TARGET)?["entries"][0];
+    assert!(
+        entry["name"] == "邮箱"
+            && entry["urls"] == json!(["mail.example.test"])
+            && entry["username"] == "user"
+            && entry["password"] == " 00042 "
+            && entry["sensitiveNote"] == "私密"
+            && entry["phone"] == "0123"
+    );
+    Ok(())
+}
+
+#[test]
+fn csv_selection_emits_only_the_eligible_row_and_five_browser_columns() -> Result<()> {
+    let mut v = Vault::open(std::path::Path::new(":memory:"))?;
+    v.create(SOURCE)?;
+    let mut source: Value = serde_json::from_slice(&linked()).unwrap();
+    let note = "中文, \"普通备注\"\n第二行";
+    source["entries"][0]["note"] = json!(note);
+    source["entries"][0]["loginLinks"] =
+        json!([{"provider":"Example","accountId":source["entries"][1]["id"]}]);
+    source["entries"][1]["password"] = Value::Null;
+    source["entries"][2]["password"] = json!("no-url");
+    let ids = v
+        .import(&serde_json::to_vec(&source).unwrap(), None)?
+        .state
+        .layout
+        .all_ids;
+    let mut excluded = Draft::default();
+    excluded.password = "not-selected".into();
+    excluded.urls = vec!["https://other.example.test".into()];
+    let state = v.save(excluded, None, None)?;
+    assert_eq!(
+        v.export("csv", TARGET, None, Some(&ids)).err(),
+        Some(Error::Auth)
+    );
+    assert_eq!(
+        v.export("csv", SOURCE, None, Some(&ids[1..])).err(),
+        Some(Error::Invalid)
+    );
+    let bytes = v.export("csv", SOURCE, None, Some(&ids))?;
+    let mut reader = csv::Reader::from_reader(bytes.as_slice());
+    assert!(reader
+        .headers()
+        .unwrap()
+        .iter()
+        .eq(["name", "url", "username", "password", "note"]));
+    let mut rows = reader.records();
+    assert!(rows.next().unwrap().unwrap().iter().eq([
+        "GitHub",
+        "https://mail.example.test/",
+        "demo-lin",
+        "  000042\nsecond line  ",
+        note
+    ]));
+    assert!(rows.next().is_none());
+    v.require_version(&state.version)?;
+    v.lock();
+    assert_eq!(
+        v.export("csv", SOURCE, None, Some(&ids)).err(),
+        Some(Error::Locked)
+    );
+    Ok(())
+}
+
+#[test]
+fn transferring_an_empty_layout_preserves_modes_and_retry_is_a_no_op() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut source = Vault::open(std::path::Path::new(":memory:"))?;
+    source.create(SOURCE)?;
+    source.sort("all", "updatedDesc")?;
+    source.sort("favorites", "nameAsc")?;
+    for (format, password) in [("json", None), ("encrypted", Some(FILE))] {
+        let data = source.export(format, SOURCE, password, None)?;
+        let path = dir.path().join(format);
+        let mut target = Vault::open(&path)?;
+        let initial = target.create(TARGET)?;
+        let Done(result) = target.preview_import(&initial.version, &data, password, || Ok(()))?
+        else {
+            panic!()
+        };
+        assert_eq!((result.added, result.skipped), (0, 0));
+        assert_ne!(result.state.version, initial.version);
+        target.import(&data, password)?;
+        target.require_version(&result.state.version)?;
+        drop(target);
+        let mut reopened = Vault::open(&path)?;
+        let layout = reopened.unlock(TARGET)?.layout;
+        assert_eq!(layout.all_mode, "updatedDesc");
+        assert_eq!(layout.favorites_mode, "nameAsc");
+        // Imported modes never replace a populated target's own preferences.
+        reopened.import(b"username\nfirst", None)?;
+        let existing = reopened.sort("all", "manual")?;
+        reopened.import(&data, password)?;
+        reopened.require_version(&existing.version)?;
+    }
+    Ok(())
+}
+
 // Two providers share a name and origin, but have different credentials and email addresses.
 fn linked() -> Vec<u8> {
     let mut doc: Value = serde_json::from_slice(ALL).unwrap();
@@ -397,6 +528,7 @@ fn malformed_input_never_enters_mapping_or_writes_to_the_target() -> Result<()> 
     large[3..3 + data.len()].copy_from_slice(&data);
     let bad_inputs = [
         data[..data.len() - 1].to_vec(),
+        ALL[1..].to_vec(), // Missing opening brace must not prompt CSV mapping.
         serde_json::to_vec(&duplicate).unwrap(),
         serde_json::to_vec(&no_layout).unwrap(),
         serde_json::to_vec(&bad_ref).unwrap(),
@@ -478,5 +610,70 @@ fn conflict_review_cannot_outlive_lock_or_another_writer() -> Result<()> {
     let mut reopened = Vault::open(&path)?;
     reopened.unlock(TARGET)?;
     assert!(document(&mut reopened, TARGET)? == expected);
+    Ok(())
+}
+
+#[test]
+fn replacing_a_vault_requires_a_current_backup_and_uncancelled_review() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("target");
+    let mut source = Vault::open(std::path::Path::new(":memory:"))?;
+    source.create(SOURCE)?;
+    let src = source.import(&linked(), None)?.state;
+    let snapshot = source.snapshot(&src.version)?;
+    let mut target = Vault::open(&path)?;
+    target.create(TARGET)?;
+    let version = target.import(ALL, None)?.state.version;
+    let original = document(&mut target, TARGET)?;
+
+    // Cancelling the backup or source review must never authorize replacement.
+    let cancelled = target.rollback_copy(&version, TARGET, || Err(Error::Cancelled));
+    assert_eq!(cancelled.err(), Some(Error::Cancelled));
+    let backup = target.rollback_copy(&version, TARGET, || Ok(()))?;
+    let permit = target.authorize_restore(backup)?;
+    target.cancel_restore(&permit);
+    assert_eq!(
+        target
+            .review_restore(Some(&version), Some(&permit), &snapshot, SOURCE, || Ok(()))
+            .err(),
+        Some(Error::Auth)
+    );
+    let backup = target.rollback_copy(&version, TARGET, || Ok(()))?;
+    let permit = target.authorize_restore(backup)?;
+    assert_eq!(
+        target
+            .review_restore(Some(&version), Some(&permit), &snapshot, TARGET, || Ok(()))
+            .err(),
+        Some(Error::BadSnapshot)
+    );
+    let plan =
+        target.review_restore(Some(&version), Some(&permit), &snapshot, SOURCE, || Ok(()))?;
+    target.cancel_restore(&plan.token);
+    assert_eq!(
+        target.confirm_restore(&plan.token, true, || Ok(())),
+        Err(Error::Conflict)
+    );
+    target.require_version(&version)?;
+    assert!(document(&mut target, TARGET)? == original);
+
+    // Another writer changes only a list mode after the replacement preview.
+    // The previously saved backup no longer represents the latest target.
+    let backup = target.rollback_copy(&version, TARGET, || Ok(()))?;
+    let permit = target.authorize_restore(backup)?;
+    let plan =
+        target.review_restore(Some(&version), Some(&permit), &snapshot, SOURCE, || Ok(()))?;
+    let mut other = Vault::open(&path)?;
+    other.unlock(TARGET)?;
+    other.sort("favorites", "updatedDesc")?;
+    let latest = document(&mut other, TARGET)?;
+    assert_eq!(
+        target.confirm_restore(&plan.token, true, || Ok(())),
+        Err(Error::Conflict)
+    );
+    drop((target, other));
+    let mut reopened = Vault::open(&path)?;
+    assert_eq!(reopened.unlock(SOURCE).err(), Some(Error::Auth));
+    reopened.unlock(TARGET)?;
+    assert!(document(&mut reopened, TARGET)? == latest);
     Ok(())
 }

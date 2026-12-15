@@ -118,13 +118,14 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     [view, state, mode, query, locale, t])
   const favoriteIds = useMemo(() => new Set(layout.favoriteIds), [layout])
   const account = entries.find(a => a.id === selected) ?? entries[0]
-  const reorder = mode === 'manual' && !query.trim()
+  const filtered = !!query.trim()
+  const reorder = mode === 'manual' && !filtered
   const showDetails = !compact || details
   useEffect(() => {
-    // Following a sign-in link can jump far outside the visible portion of
-    // the list. Wait until the compact list is visible before scrolling.
+    // Returning from a linked account, clearing a filter, or changing the sort
+    // can put the selected row far outside the visible portion of the list.
     if (!compact || !details) selectedButton.current?.scrollIntoView({ block: 'nearest' })
-  }, [compact, details, selected])
+  }, [compact, details, selected, view, mode, locale, filtered])
   function notify(text: string) {
     setMessage({ locale, text })
     window.clearTimeout(flash.current)

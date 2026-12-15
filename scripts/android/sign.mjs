@@ -5,7 +5,7 @@ import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
   rmSync, statSync, writeFileSync,
 } from 'node:fs'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
 
@@ -37,21 +37,32 @@ function run(bin, args, passwords = {}) {
   return result.stdout
 }
 
-function inspect(apk) {
+function inspect(apk, baseline = false) {
   run(sdk('zipalign'), ['-c', '-P', '16', '4', apk])
   const info = run(sdk('aapt'), ['dump', 'badging', apk]).toString()
   const manifest = run(sdk('aapt'), ['dump', 'xmltree', apk, 'AndroidManifest.xml']).toString()
-  const code = checkApk(info, manifest, { identifier, version, android, abi })
-  checkUpgrade(code, previous)
-  return code
+  // Historical APKs may use an explicit versionCode. Compare to the trusted
+  // release record, not the current checkout's counter or the download's name.
+  const expected = baseline ? {
+    version: env.SV_ANDROID_PREVIOUS_VERSION,
+    android: { ...android, versionCode: Number(previous) },
+  } : { version, android }
+  const code = checkApk(info, manifest, { identifier, abi, ...expected })
+  if (!baseline) checkUpgrade(code, previous)
+  return { code, version: expected.version }
 }
 
-function verify(apk) {
+function verify(apk, { baseline = false, downloaded = false } = {}) {
+  apk = resolve(apk)
+  const hash = digest(readFileSync(apk))
+  if (downloaded) {
+    const reviewed = baseline ? env.SV_ANDROID_PREVIOUS_SHA256 : env.SV_ANDROID_SHA256
+    if (hash !== reviewed?.toLowerCase()) throw new Error('APK does not match the reviewed signed digest')
+  }
   const signature = run(java('java'), [...signer, 'verify', '--verbose', '--print-certs', apk])
   checkSigner(signature.toString(), fingerprint)
-  const code = inspect(apk)
-  const hash = digest(readFileSync(apk))
-  console.log(identifier, version, 'versionCode', code, 'certificate SHA-256', fingerprint, 'APK SHA-256', hash)
+  const { code, version: checkedVersion } = inspect(apk, baseline)
+  console.log(identifier, checkedVersion, 'versionCode', code, 'certificate SHA-256', fingerprint, 'APK SHA-256', hash)
   return hash
 }
 
@@ -103,9 +114,14 @@ try {
       version !== read('package.json').version) {
     throw new Error('Invalid tool or release settings')
   }
-  if (process.argv.length === 4 && process.argv[2] === '--verify') verify(process.argv[3])
-  else if (process.argv.length === 3) sign(process.argv[2])
-  else throw new Error('Expected [--verify] APK')
+  if (process.argv.length === 5 && process.argv[2] === '--verify-upgrade') {
+    verify(process.argv[3], { baseline: true, downloaded: true })
+    verify(process.argv[4], { downloaded: true })
+    console.log('PASS signed APK upgrade pair, same publisher and increasing versionCode')
+  } else if (process.argv.length === 4 && process.argv[2] === '--verify') {
+    verify(process.argv[3], { downloaded: true })
+  } else if (process.argv.length === 3) sign(process.argv[2])
+  else throw new Error('Expected unsigned.apk, --verify signed.apk or --verify-upgrade old.apk new.apk')
 } catch (error) {
   console.error(error.code ? 'Cannot access signing inputs or output' : error.message)
   process.exitCode = 1

@@ -128,8 +128,53 @@ fn test_bridge(path: &Path) -> Bridge {
         view_epoch: AtomicU64::new(1),
         issued: AtomicU64::new(0),
         clipboard: Mutex::new(None),
+        file_operation: Mutex::new(()),
         closing: AtomicBool::new(false),
     }
+}
+
+#[test]
+fn overlapping_file_operations_are_refused_without_blocking_revocation() -> Result<()> {
+    let bridge = test_bridge(Path::new(":memory:"));
+    bridge.run(0, true, |v| v.create("example master"))?;
+    let epoch = bridge.current();
+    let picker = Request::ImportFile {
+        version: "v".into(),
+        password: None,
+    };
+    let guard = bridge.file_guard(&picker)?.unwrap();
+    for request in [
+        json!({"op":"importFile","version":"v"}),
+        json!({"op":"exportFile","version":"v","format":"csv","master":"test","ids":["selected"]}),
+        json!({"op":"scanTotp","version":"v"}),
+        json!({"op":"snapshot","version":"v"}),
+        json!({"op":"prepareRestore","version":"v","master":"test"}),
+        json!({"op":"reviewRestore","master":"test"}),
+    ] {
+        let r = serde_json::from_value::<Request>(request).unwrap();
+        assert_eq!(bridge.file_guard(&r).err(), Some(Error::FileBusy));
+    }
+    assert_eq!(serde_json::to_value(Error::FileBusy).unwrap(), "FILE_BUSY");
+    assert!(bridge.file_guard(&Request::Lock)?.is_none());
+    bridge.revoke();
+    assert_eq!(bridge.require_open(epoch), Err(Error::Locked));
+    drop(guard);
+    assert!(bridge.file_guard(&picker)?.is_some());
+    Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+#[test]
+fn document_limits_reject_empty_and_oversized_files_before_allocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("selection");
+    fs::write(&path, []).unwrap();
+    assert_eq!(read_input(&path).err(), Some(Error::Invalid));
+    fs::write(&path, b"sample").unwrap();
+    assert_eq!(read_limited(&path, 5).err(), Some(Error::Invalid));
+    assert_eq!(&*read_limited(&path, 6).unwrap(), b"sample");
+    File::create(&path).unwrap().set_len(MAX_FILE + 1).unwrap();
+    assert_eq!(read_input(&path).err(), Some(Error::Invalid));
 }
 
 #[test]

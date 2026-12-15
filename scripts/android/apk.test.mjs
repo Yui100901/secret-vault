@@ -1,4 +1,10 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { androidVersionCode, checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
 
@@ -65,4 +71,72 @@ test('signing requires explicit approval and rejects PR or non-main CI runs', ()
     { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REPOSITORY: 'other/fork' },
     { GITHUB_REF: 'refs/heads/dev' }, { GITHUB_ACTIONS: '' },
   ]) assert.throws(() => checkRunner({ ...manual, ...bad }))
+})
+
+// Exercise the actual CLI with synthetic SDK output, without a Java installation or private keys.
+test('verify signed downloads and actual upgrade pairs against independent records', {
+  skip: process.platform === 'win32' && 'POSIX fixture executables',
+}, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sv-apk-pair-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const sdk = join(dir, 'build-tools', '36.0.0')
+  mkdirSync(sdk, { recursive: true })
+  mkdirSync(join(dir, 'bin'))
+  const tool = (path, body) => writeFileSync(path, '#!/bin/sh\nset -eu\n' + body, { mode: 0o700 })
+  tool(join(sdk, 'zipalign'), 'test "$1" = -c')
+  tool(join(dir, 'bin/java'), `
+    test "$3" = verify
+    case "$6" in
+      */old.apk) pin=$OLD_PIN ;;
+      */new.apk) pin=$NEW_PIN ;;
+      *) exit 1 ;;
+    esac
+    echo "Signer #1 certificate SHA-256 digest: $pin"
+  `)
+  tool(join(sdk, 'aapt'), `
+    if [ "$2" = xmltree ]; then
+      echo 'A: android:allowBackup(0x01010280)=(type 0x12)0x0'
+    else
+      cat "$3"
+    fi
+  `)
+  const config = name => JSON.parse(readFileSync(new URL('../../src-tauri/' + name, import.meta.url)))
+  const { version, identifier, bundle } = config('tauri.conf.json')
+  const android = { ...bundle.android, ...config('tauri.android.conf.json').bundle.android }
+  const code = androidVersionCode(version, android)
+  const fixture = (file, ver, counter) => {
+    const data = `package: name='${identifier}' versionCode='${counter}' versionName='${ver}'
+sdkVersion:'${android.minSdkVersion}'
+native-code: 'arm64-v8a'
+`
+    writeFileSync(join(dir, file), data)
+    return createHash('sha256').update(data).digest('hex')
+  }
+  const pin = '12'.repeat(32)
+  const env = {
+    ANDROID_HOME: dir, JAVA_HOME: dir, PATH: process.env.PATH, OLD_PIN: pin, NEW_PIN: pin,
+    SV_ANDROID_CERT_SHA256: pin,
+    SV_ANDROID_PREVIOUS_VERSION: '0.0.1', SV_ANDROID_PREVIOUS_VERSION_CODE: String(code - 1),
+    SV_ANDROID_PREVIOUS_SHA256: fixture('old.apk', '0.0.1', code - 1),
+    SV_ANDROID_SHA256: fixture('new.apk', version, code),
+  }
+  const cli = fileURLToPath(new URL('./sign.mjs', import.meta.url))
+  const single = ['--verify', 'new.apk']
+  const pair = ['--verify-upgrade', 'old.apk', 'new.apk']
+  const verify = (args, overrides = {}) => spawnSync(process.execPath, [cli, ...args], {
+    cwd: dir, env: { ...env, ...overrides }, encoding: 'utf8',
+  })
+  for (const args of [single, pair]) {
+    const result = verify(args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(verify(args, { SV_ANDROID_SHA256: pin }).status, 1)
+  }
+  for (const invalid of [
+    { SV_ANDROID_PREVIOUS_VERSION: '0.0.2' }, { SV_ANDROID_PREVIOUS_VERSION_CODE: '0' },
+    { SV_ANDROID_PREVIOUS_SHA256: pin }, { OLD_PIN: '34'.repeat(32) }, { NEW_PIN: '34'.repeat(32) },
+  ]) assert.equal(verify(pair, invalid).status, 1)
+  assert.equal(verify(pair, {
+    SV_ANDROID_PREVIOUS_SHA256: fixture('old.apk', '0.0.1', code),
+    SV_ANDROID_PREVIOUS_VERSION_CODE: String(code),
+  }).status, 1)
 })

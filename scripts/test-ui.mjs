@@ -7,6 +7,7 @@ import { testTotp } from './test-totp.mjs'
 import { testLanguages } from './test-languages.mjs'
 import { testAuthorization } from './test-authorization.mjs'
 import { testDaily } from './test-daily.mjs'
+import { testTransfer } from './test-transfer.mjs'
 
 const browser = await chromium.launch({
   headless: true,
@@ -461,6 +462,7 @@ try {
   console.log('PASS cancel, native lock and stale unlock denial')
   await testTotp(page)
   await testDaily(page)
+  await testTransfer(page)
   await testLanguages(page)
   await testAuthorization(page)
   assert.deepEqual(errors, [])
