@@ -15,6 +15,28 @@ export function accountName(account: Account, t: Messages): string {
   return account.username || account.email || account.phone || t.unnamed
 }
 
+// Use only the public projection. Equal names and usernames may belong to
+// different email addresses, and credential-only records have no contact data.
+export function accountHint(a: Account, t: Messages, includeSite = false): string {
+  const name = accountName(a, t)
+  const contact = [a.username, a.email, a.phone, includeSite ? a.urls[0] : '']
+    .filter((value, i, all) => value && value !== name && all.indexOf(value) === i)
+  if (contact.length) return contact.join(' · ')
+  if (a.urls[0] && a.urls[0] !== name) return a.urls[0]
+  if (name !== t.unnamed) return ''
+  return [
+    a.hasPassword && t.password,
+    a.keyLabels.length > 0 && t.key,
+    a.hasTotp && t.totp,
+    a.backupCount > 0 && t.backupCount(a.backupCount),
+  ].filter(Boolean).join(t.separator)
+}
+
+export function matchesAccount(a: Account, term: string): boolean {
+  return [a.name, a.username, a.email, a.phone, ...a.aliases, ...a.urls]
+    .some(value => value.toLowerCase().includes(term))
+}
+
 export function useAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ErrorCode>()

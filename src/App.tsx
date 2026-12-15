@@ -8,7 +8,7 @@ import { api, errorCode, VaultError, type ErrorCode, type Account, type Mode, ty
 import { LanguageSwitch, useLanguage, type Messages } from './i18n'
 import { AccountDetails } from './AccountDetails'
 import { ChangeMaster, EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
-import { accountName, Brand, clearSensitiveInputs, MasterInput, Notice, takeValue, useAction } from './ui'
+import { accountHint, accountName, Brand, clearSensitiveInputs, matchesAccount, MasterInput, Notice, takeValue, useAction } from './ui'
 import { Snapshots } from './Snapshots'
 import './styles.css'
 
@@ -84,8 +84,7 @@ function filteredEntries(view: View, state: State, mode: Mode, query: string, lo
   for (const id of ids) {
     const a = byId.get(id)
     if (!a) continue
-    if (lower && ![a.name, a.username, a.email, a.phone, ...a.aliases, ...a.urls]
-      .some(v => v.toLowerCase().includes(lower))) continue
+    if (lower && !matchesAccount(a, lower)) continue
     items.push(a)
   }
   if (mode === 'nameAsc') {
@@ -108,6 +107,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 780px)').matches)
   const [obscured, setObscured] = useState(false)
   const search = useRef<HTMLInputElement>(null)
+  const selectedButton = useRef<HTMLButtonElement>(null)
   const picking = useRef(false)
   const pickingQr = useRef(false)
   const flash = useRef<number | undefined>(undefined)
@@ -120,6 +120,11 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   const account = entries.find(a => a.id === selected) ?? entries[0]
   const reorder = mode === 'manual' && !query.trim()
   const showDetails = !compact || details
+  useEffect(() => {
+    // Following a sign-in link can jump far outside the visible portion of
+    // the list. Wait until the compact list is visible before scrolling.
+    if (!compact || !details) selectedButton.current?.scrollIntoView({ block: 'nearest' })
+  }, [compact, details, selected])
   function notify(text: string) {
     setMessage({ locale, text })
     window.clearTimeout(flash.current)
@@ -334,18 +339,21 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
           {entries.map((a, index) => {
             const marked = favoriteIds.has(a.id)
             const name = accountName(a, t)
-            const active = !compact && account?.id === a.id
+            const active = compact ? selected === a.id : account?.id === a.id
+            const hint = accountHint(a, t)
+            const hintId = hint ? 'account-hint-' + a.id : undefined
             return <div className={'list-row' + (active ? ' active' : '')} key={a.id}>
               <button className={'icon star' + (marked ? ' marked' : '')} disabled={busy}
                 title={marked ? t.unfavorite : t.favorite} aria-label={marked ? t.unfavoriteName(name) : t.favoriteName(name)}
-                aria-pressed={marked} onClick={() => toggle(a)}><Star size={17} fill={marked ? 'currentColor' : 'none'} /></button>
-              <button className="select-entry" aria-current={active} onClick={() => { setSelected(a.id); setDetails(true) }}>
-                <strong>{name}</strong><span>{[a.username, a.email, a.phone, a.urls[0]].find(v => v && v !== name) || t.viewDetails}</span>
+                aria-pressed={marked} aria-describedby={hintId} onClick={() => toggle(a)}><Star size={17} fill={marked ? 'currentColor' : 'none'} /></button>
+              <button className="select-entry" ref={active ? selectedButton : undefined} aria-current={active}
+                onClick={() => { setSelected(a.id); setDetails(true) }}>
+                <strong>{name}</strong><span id={hintId} title={hint || undefined}>{hint || t.viewDetails}</span>
               </button>
               {mode === 'manual' && <div className="moves">
-                <button className="icon" aria-label={t.upName(name)} title={t.up} disabled={!reorder || busy || index === 0}
+                <button className="icon" aria-label={t.upName(name)} aria-describedby={hintId} title={t.up} disabled={!reorder || busy || index === 0}
                   onClick={() => move(index, -1)}><ArrowUp size={15}/></button>
-                <button className="icon" aria-label={t.downName(name)} title={t.down} disabled={!reorder || busy || index === entries.length - 1}
+                <button className="icon" aria-label={t.downName(name)} aria-describedby={hintId} title={t.down} disabled={!reorder || busy || index === entries.length - 1}
                   onClick={() => move(index, 1)}><ArrowDown size={15}/></button>
               </div>}
             </div>

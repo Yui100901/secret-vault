@@ -2,10 +2,10 @@ import { ArrowUpRight, Link2, Plus, Trash2 } from 'lucide-react'
 import type { Account, LoginLink } from './api'
 import { useLanguage, type Messages } from './i18n'
 import { AccountPicker } from './AccountPicker'
-import { accountName } from './ui'
+import { accountHint, accountName } from './ui'
 
 export function identity(a: Account, t: Messages) {
-  return [accountName(a, t), a.username || a.email || a.phone].filter(Boolean).join(' · ')
+  return [accountName(a, t), accountHint(a, t)].filter(Boolean).join(' · ')
 }
 
 export function LoginEditor({ links, accounts, change }: {

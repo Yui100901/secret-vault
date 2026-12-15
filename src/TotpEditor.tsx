@@ -104,8 +104,10 @@ export function useTotpEditor({ version, id, existing, disabled, busy, picking }
       }
     } finally {
       reading.current = false
-      if (request === serial.current) setScanning(false)
-      picking(false)
+      if (request === serial.current) {
+        setScanning(false)
+        picking(false)
+      }
     }
   }
 
