@@ -14,7 +14,7 @@ export interface TotpReview {
   period: number
 }
 export interface LoginLink { provider: string; accountId: string | null }
-export interface Grant { token: string; expiresAt: number; values: [string,string][] }
+export interface Grant { token: string; expiresAt: number; values: [string,string][]; usedBackups?: number[] }
 export interface Draft {
   loginLinks: LoginLink[]
   removeBackups: number[]

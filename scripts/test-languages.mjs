@@ -196,9 +196,10 @@ export async function testLanguages(page) {
   console.log('PASS encrypted backup, guarded replacement and first-run import/restore')
 
   await page.addInitScript(() => {
+    if (location.search !== '?storage=disabled') return
     Object.defineProperty(window, 'localStorage', {get() { throw new Error('Unavailable') }})
   })
-  await page.goto('http://tauri.localhost/')
+  await page.goto('http://tauri.localhost/?storage=disabled')
   await heading('解锁密码本').waitFor()
   await toggle.click()
   await heading('Unlock your vault').waitFor()

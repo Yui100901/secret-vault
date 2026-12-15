@@ -41,6 +41,9 @@ package=(bash scripts/linux/package.sh --release)
 reject env -u SV_DEB_SIGNING_KEY "${package[@]}"
 reject env SV_DEB_SHA256="$SV_DEB_KEY_SHA256" "${package[@]}"
 reject env SV_DEB_SIGNING_KEY="$tmp/other.key" "${package[@]}"
+chmod 644 "$SV_DEB_SIGNING_KEY"
+reject "${package[@]}"
+chmod 600 "$SV_DEB_SIGNING_KEY"
 [[ ! -e $signed ]]
 "${package[@]}"
 "${verify[@]}"
@@ -54,8 +57,20 @@ for file in "$signed" "$signed.sha256" "$signed.sha256.sig"; do
   reject "${verify[@]}"
   mv "$tmp/copy" "$file"
 done
+# A valid signature by a different publisher must fail even for the same DEB.
+openssl pkeyutl -sign -inkey "$tmp/other.key" -rawin -in "$signed.sha256" -out "$signed.sha256.sig"
+reject "${verify[@]}"
 # Even a correctly signed manifest must identify exactly the intended file.
+sha256sum "$deb" >> "$signed.sha256"
+openssl pkeyutl -sign -inkey "$SV_DEB_SIGNING_KEY" -rawin -in "$signed.sha256" -out "$signed.sha256.sig"
+reject "${verify[@]}"
 printf '%s  other.deb\n' "$SV_DEB_SHA256" > "$signed.sha256"
 openssl pkeyutl -sign -inkey "$SV_DEB_SIGNING_KEY" -rawin -in "$signed.sha256" -out "$signed.sha256.sig"
 reject "${verify[@]}"
-echo 'PASS Linux signing, wrong key, replacement, missing files, tampering and filename checks'
+# Keep the approved filename and re-sign the exact bytes of a different package.
+sed -i 's/^Package: .*/Package: other-package/' "$tmp/build/DEBIAN/control"
+dpkg-deb --build --root-owner-group "$tmp/build" "$signed" >/dev/null
+(cd "$(dirname "$signed")" && sha256sum "$name" > "$name.sha256")
+openssl pkeyutl -sign -inkey "$SV_DEB_SIGNING_KEY" -rawin -in "$signed.sha256" -out "$signed.sha256.sig"
+reject "${verify[@]}"
+echo 'PASS Linux signing, wrong key, replacement, missing files, tampering, manifest and metadata checks'

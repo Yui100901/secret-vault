@@ -10,6 +10,9 @@ pub struct ViewGrant {
     pub token: String,
     pub expires_at: u64,
     pub values: Vec<(String, String)>,
+    /// Indices only for the backup codes revealed by this grant.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub used_backups: Vec<usize>,
 }
 
 pub(super) struct Access {
@@ -65,14 +68,17 @@ impl Vault {
             token: random_id()?,
             expires_at: 0,
             values: Vec::new(),
+            used_backups: Vec::new(),
         };
-        let mut add = |name: &str| -> Result<()> {
-            if all || field == name || (field == "backupCodes" && name.starts_with("backup:")) {
+        let mut add = |name: &str| -> Result<bool> {
+            let included =
+                all || field == name || (field == "backupCodes" && name.starts_with("backup:"));
+            if included {
                 result
                     .values
                     .push((name.into(), codec.reveal(&e, name, &secret)?));
             }
-            Ok(())
+            Ok(included)
         };
         if e.password.is_some() {
             add("password")?;
@@ -91,8 +97,10 @@ impl Vault {
                 add(&format!("field:{i}"))?;
             }
         }
-        for i in 0..e.backup_codes.len() {
-            add(&format!("backup:{i}"))?;
+        for (i, code) in e.backup_codes.iter().enumerate() {
+            if add(&format!("backup:{i}"))? && code.used_at.is_some() {
+                result.used_backups.push(i);
+            }
         }
         drop(secret);
         if result.values.is_empty() {

@@ -71,14 +71,15 @@ SV_MAC_ZIP_SHA256='<已审核的测试归档摘要>' \
 bash scripts/macos/package.sh --release
 ```
 
-发布前验证应用的 Apple Developer ID 身份、Team ID、代码标识、系统策略评估、公证票据、版本、架构与最终摘要。验证器分别从 DMG 和 APP.ZIP 取得应用，比较可执行文件及构建号。任何一项失败均停止打包。通过后只从 `artifacts/macos-release/<版本>/` 分发 DMG、APP.ZIP 和摘要，已有同版目录时停止。将公开身份、构建记录、最终摘要及复测结论回填 [#21](https://github.com/Yui100901/secret-vault/issues/21)。
+发布前验证应用的 Apple Developer ID 身份、Team ID、代码标识、系统策略评估、公证票据、版本、架构与最终摘要。验证器分别从 DMG 和 APP.ZIP 取得应用，比较可执行文件，并将两个应用的版本和构建号分别与签收提交的配置核对。登记脚本输出的清单摘要 `SV_MAC_MANIFEST_SHA256`。任何一项失败均停止打包。通过后只从 `artifacts/macos-release/<版本>/` 分发 DMG、APP.ZIP 和摘要，已有同版目录时停止。将公开身份、构建记录、最终摘要及复测结论回填 [#21](https://github.com/Yui100901/secret-vault/issues/21)。
 
 ### 下载复核
 
-从可信发布记录核对 Team ID 和最终文件摘要。在另一个 Mac 上通过浏览器下载两个文件及同名 `.sha256` 清单，保留隔离标记。使用已复核的仓库副本及 Xcode 命令行工具，在仓库根目录运行下列命令。此流程不会启动应用或改动已有密码本。
+从可信发布记录核对 Team ID、最终文件摘要和同名 `.sha256` 清单本身的 SHA-256。在另一个 Mac 上通过浏览器下载两个文件及同名 `.sha256` 清单，保留隔离标记。使用目标版本对应的已复核仓库副本及 Xcode 命令行工具，在仓库根目录运行下列命令。此流程不会启动应用或改动已有密码本。
 
 ```sh
 SV_MAC_TEAM_ID='<可信的 Team ID>' \
+SV_MAC_MANIFEST_SHA256='<已核准清单的 64 位小写十六进制摘要>' \
 bash scripts/macos/verify-release.sh "$HOME/Downloads" '<版本>'
 ```
 

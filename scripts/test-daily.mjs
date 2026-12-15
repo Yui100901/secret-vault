@@ -56,6 +56,8 @@ export async function testDaily(page) {
         state.layout[r.view === 'all' ? 'allIds' : 'favoriteIds'] = r.ids
       } else if (r?.op === 'openWebsite') {
         throw 'BROWSER'
+      } else if (r?.op === 'reveal' && ['all','backupCodes'].includes(r.field)) {
+        return {...await original(cmd, args), usedBackups:[1]}
       } else {
         const result = await original(cmd, args)
         if (r?.op !== 'save') return result
@@ -125,6 +127,24 @@ export async function testDaily(page) {
   await sortBy('manual')
   console.log('PASS 0/1/10/50/200 account lists, credential-only hints, search, favorites and independent sort modes')
 
+  async function selectedVisible() {
+    await page.waitForFunction(() => {
+      const selected = document.querySelector('.select-entry[aria-current=true]')?.getBoundingClientRect()
+      const list = document.querySelector('.account-list').getBoundingClientRect()
+      return selected && selected.top >= list.top && selected.bottom <= list.bottom
+    })
+  }
+  await search.fill('contact-199@')
+  await rows.first().locator('.select-entry').click()
+  await button('返回列表').click()
+  assert.equal(await search.inputValue(), 'contact-199@')
+  await search.clear()
+  await selectedVisible()
+  await sortBy('updatedDesc')
+  await selectedVisible()
+  await sortBy('manual')
+  await selectedVisible()
+  console.log('PASS selected account remains visible after clearing search and switching sort orders')
   await rows.last().locator('.select-entry').click()
   const linked = page.locator('.relations button')
   assert.match(await linked.innerText(), /contact-6@/)
@@ -132,11 +152,7 @@ export async function testDaily(page) {
   await button('返回列表').click()
   const active = page.locator('.select-entry[aria-current=true]')
   assert.match(await active.innerText(), /contact-6@/)
-  await page.waitForFunction(() => {
-    const selected = document.querySelector('.select-entry[aria-current=true]').getBoundingClientRect()
-    const list = document.querySelector('.account-list').getBoundingClientRect()
-    return selected.top >= list.top && selected.bottom <= list.bottom
-  })
+  await selectedVisible()
   await active.click()
   await linked.click()
   await page.getByRole('heading', {name:'Site 199'}).waitFor()
@@ -147,6 +163,47 @@ export async function testDaily(page) {
   await button('Copy Website').click()
   assert.deepEqual(await page.evaluate(() => window.vaultTest.copied), ['199','url:0'])
   console.log('PASS same-name linked identity, back to selected row and localized browser error with copy still available')
+
+  const used = page.locator('.backup-list .used-code')
+  assert.equal(await used.count(), 0)
+  await button('Show Backup codes · 2').click()
+  await master.fill('fixture-only')
+  await button('Verify and show').click()
+  assert.equal(await used.innerText(), 'Used')
+  assert.deepEqual(await page.locator('.backup-list .revealed').allTextContents(), ['0001','0002'])
+  assert.equal(await page.locator('.backup-list li').nth(1).locator('.used-code').count(), 1)
+  for (const i of [0,1]) {
+    await button('Copy backup code ' + (i+1)).click()
+    assert.deepEqual(await page.evaluate(() => window.vaultTest.copied), ['199','backup:' + i,'view-backupCodes'])
+    assert.equal(await used.count(), 1)
+  }
+  await page.locator('.language-switch').click()
+  assert.equal(await used.innerText(), '已使用')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await used.waitFor({state:'detached'})
+  assert.equal(await page.locator('.backup-list .revealed').count(), 0)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.locator('.language-switch').click()
+  await button('Edit').click()
+  await button('Manage backup codes').click()
+  assert.equal(await used.count(), 0)
+  await page.locator('[name=previewMaster]').fill('fixture-only')
+  await button('Show codes').click()
+  assert.equal(await used.innerText(), 'Used')
+  await button('Delete backup code 2').click()
+  await button('Save account').click()
+  await master.fill('discard-this-verification')
+  await button('Undo deletion of backup code 2').click()
+  assert.equal(await master.count(), 0)
+  await button('Replace all').click()
+  await dialog.locator('[name=backupCodes]').fill('0123')
+  await button('Cancel replacement').click()
+  await button('Save account').click()
+  await dialog.waitFor({state:'detached'})
+  const unchanged = await page.evaluate(() => window.vaultTest.saved)
+  assert.deepEqual(unchanged.removeBackups, [])
+  assert.deepEqual(unchanged.backupCodes, [])
+  console.log('PASS backup usage follows the grant, per-code copying, undo after verification prompt and cancelled replacement')
 
   // A warning must actually be readable, even under the sticky dialog header.
   async function readable(pattern) {

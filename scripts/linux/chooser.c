@@ -1,10 +1,19 @@
 // GTK 3 test module, built only on the isolated Wayland runner. Operates the
-// real native dialog. No application API, file I/O or WebView access.
+// real native dialog. No application API, file contents or WebView access.
 #include <gtk/gtk.h>
 
 static gboolean choose_fixture(gpointer unused) {
     (void)unused;
-    static const char *files[] = {"all.json", "01-chromium.csv", "transfer.pvault"};
+    // Mirror the cases in ui.py. Select by absolute path, never by list order.
+    static const char *files[] = {
+        "05-needs-mapping.csv",
+        "01-chromium.csv", "02-edge-like.csv", "03-firefox.csv", "04-aliases.csv",
+        "05-needs-mapping.csv",
+        "01-chromium.csv", "02-edge-like.csv", "03-firefox.csv", "04-aliases.csv",
+        "all.json", "transfer.pvault", "original.svault",
+        "before-cancel.svault", "original.svault", "original.svault",
+        "before-replace.svault", "original.svault"
+    };
     static guint index = 0;
     if (index == G_N_ELEMENTS(files))
         return G_SOURCE_REMOVE;
@@ -14,10 +23,16 @@ static gboolean choose_fixture(gpointer unused) {
         if (!GTK_IS_FILE_CHOOSER_DIALOG(item->data) || !gtk_widget_get_mapped(item->data))
             continue;
 
+        // A save response can leave this dialog mapped while GTK checks the
+        // destination asynchronously. Never assign it the next fixture.
+        if (g_object_get_data(G_OBJECT(item->data), "fixture-confirmed"))
+            continue;
         GtkFileChooser *picker = GTK_FILE_CHOOSER(item->data);
         GtkFileChooserAction action = gtk_file_chooser_get_action(picker);
-        g_assert(action == (index == 2 ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN));
         g_autofree char *path = g_build_filename(g_get_home_dir(), files[index], NULL);
+        // The harness pre-stages every input. Outputs always use fresh names.
+        gboolean input = g_file_test(path, G_FILE_TEST_IS_REGULAR);
+        g_assert(action == (input ? GTK_FILE_CHOOSER_ACTION_OPEN : GTK_FILE_CHOOSER_ACTION_SAVE));
         if (!g_object_get_data(G_OBJECT(picker), "fixture-selected")) {
             if (action == GTK_FILE_CHOOSER_ACTION_SAVE) {
                 gtk_file_chooser_set_current_folder(picker, g_get_home_dir());
@@ -31,6 +46,7 @@ static gboolean choose_fixture(gpointer unused) {
             // GTK loads directories asynchronously. Only accept a confirmed match.
             g_autofree char *selected = gtk_file_chooser_get_filename(picker);
             if (g_strcmp0(selected, path) == 0) {
+                g_object_set_data(G_OBJECT(picker), "fixture-confirmed", GINT_TO_POINTER(1));
                 index++;
                 g_print("Confirmed GTK fixture %u\n", index);
                 gtk_dialog_response(GTK_DIALOG(picker), GTK_RESPONSE_ACCEPT);

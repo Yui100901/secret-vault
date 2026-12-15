@@ -238,6 +238,7 @@ struct Bridge {
     view_epoch: AtomicU64,
     issued: AtomicU64,
     clipboard: Mutex<Option<PendingClear>>,
+    file_operation: Mutex<()>,
     closing: AtomicBool,
 }
 
@@ -286,6 +287,7 @@ impl Bridge {
             view_epoch: AtomicU64::new(1),
             issued: AtomicU64::new(0),
             clipboard: Mutex::new(None),
+            file_operation: Mutex::new(()),
             closing: AtomicBool::new(false),
         }
     }
@@ -382,6 +384,28 @@ impl Bridge {
             session.generation = next;
         }
         reply
+    }
+
+    // Only one picker and its buffers may be live at a time. This mutex
+    // never blocks a lock, conceal, or session expiry while the picker is open.
+    fn file_guard(&self, request: &Request) -> Result<Option<std::sync::MutexGuard<'_, ()>>> {
+        match request {
+            Request::ScanTotp { .. }
+            | Request::ImportFile { .. }
+            | Request::ExportFile { .. }
+            | Request::Snapshot { .. }
+            | Request::PrepareRestore { .. }
+            | Request::ReviewRestore { .. } => {
+                self.file_operation
+                    .try_lock()
+                    .map(Some)
+                    .map_err(|e| match e {
+                        std::sync::TryLockError::WouldBlock => Error::FileBusy,
+                        std::sync::TryLockError::Poisoned(_) => Error::Io,
+                    })
+            }
+            _ => Ok(None),
+        }
     }
 
     fn require_version(&self, epoch: u64, version: &str) -> Result<()> {
@@ -638,12 +662,9 @@ fn dispatch(
     ticket: u64,
     request: Request,
 ) -> Result<Reply> {
-    // Do not hold the vault lock while a native picker is visible or waiting on disk.
+    let _file_guard = bridge.file_guard(&request)?;
     let request = match request {
         Request::ScanTotp { version, id } => {
-            // Bound peak memory even if several IPC requests arrive together.
-            static READING: Mutex<()> = Mutex::new(());
-            let _guard = READING.try_lock().map_err(|_| Error::Invalid)?;
             bridge.require_version(epoch, &version)?;
             #[cfg(target_os = "android")]
             let bytes = android::import_image(app, bridge, epoch)?;

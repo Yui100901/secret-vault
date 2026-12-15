@@ -429,6 +429,7 @@ button.star.marked { color: #c2830c }
 .backup-list li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: var(--wash) }
 .backup-list li:last-child { margin-bottom: 12px }
 .backup-list li span { flex: 1; min-width: 0 }
+.backup-list .used-code { flex: none; color: var(--danger); font-weight: 600 }
 .pending-delete span { text-decoration: line-through; color: var(--danger) }
 .backup-editor { gap: 10px; min-width: 0 }
 .backup-editor > button { white-space: normal }
@@ -454,6 +455,7 @@ button.star.marked { color: #c2830c }
 .field-body div { white-space:pre-wrap }
 
 .scope { margin:12px 0 0; padding:0; border:0; min-inline-size:0; gap:8px }
+.scope .row { flex-wrap: wrap }
 .scope-list { display:grid; gap:6px; max-height:min(34vh,300px); overflow:auto; min-width:0; overflow-wrap:anywhere }
 .scope-list small { display:block; margin-top:3px }
 .scope-list .check-line { padding:8px 2px; cursor:pointer }

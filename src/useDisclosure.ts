@@ -4,7 +4,7 @@ import { api, type Grant } from './api'
 // Never keep the field values in React state or render snapshots. The component
 // owns the text nodes only until the native grant expires or the detail unmounts.
 export function useDisclosure() {
-  const [view, setView] = useState<{field: string; token: string; expiresAt: number}>()
+  const [view, setView] = useState<{field: string; token: string; expiresAt: number; usedBackups: Set<number>}>()
   const [seconds, setSeconds] = useState(0)
   const generation = useRef(0)
   const pending = useRef<Grant['values']>([])
@@ -60,7 +60,7 @@ export function useDisclosure() {
       return
     }
     pending.current = result.values
-    setView({field, token: result.token, expiresAt: result.expiresAt})
+    setView({field, token: result.token, expiresAt: result.expiresAt, usedBackups: new Set(result.usedBackups)})
   }
   return {view, seconds, generation, clear, show}
 }

@@ -416,6 +416,91 @@ mod tests {
     }
 
     #[test]
+    fn confidential_fields_are_bound_to_the_account_kind_and_position() -> Result<()> {
+        use crate::{records::Codec, Entry, KeyValue};
+
+        let (header, daily) = create("field-boundary-fixture")?;
+        let sk = verify(&header, "field-boundary-fixture")?;
+        let codec = Codec {
+            vault_id: header.vault_id,
+            daily: &daily,
+        };
+        let mut entry = Entry::default();
+        entry.id = "01".repeat(16);
+        entry.password = Some("fixture-password".into());
+        entry.sensitive_note = Some("fixture-note".into());
+        for value in ["first-key", "second-key"] {
+            entry.keys.push(KeyValue {
+                label: "same label".into(),
+                value: value.into(),
+            });
+        }
+        codec.seal_fields(&mut entry)?;
+        assert!(codec.reveal(&entry, "key:0", &sk)? == "first-key");
+        let rejected = |entry: &Entry, field| {
+            assert!(matches!(
+                codec.reveal(entry, field, &sk),
+                Err(Error::Corrupt)
+            ));
+        };
+        let mut other = entry.clone();
+        other.id = "02".repeat(16);
+        rejected(&other, "password");
+        std::mem::swap(&mut entry.password, &mut entry.sensitive_note);
+        rejected(&entry, "password");
+        rejected(&entry, "sensitiveNote");
+        entry.keys.swap(0, 1);
+        rejected(&entry, "key:0");
+        rejected(&entry, "key:1");
+        Ok(())
+    }
+
+    #[test]
+    fn encrypted_rows_are_bound_to_their_vault_id_account_and_revision() -> Result<()> {
+        use crate::{records::Codec, store::Snapshot, Entry, Layout};
+
+        let (header, daily) = create("row-boundary-fixture")?;
+        let codec = Codec {
+            vault_id: header.vault_id,
+            daily: &daily,
+        };
+        let mut snapshot = Snapshot {
+            header,
+            layout: codec.seal_layout(1, &Layout::default())?,
+            entries: Default::default(),
+        };
+        let mut entry = Entry::default();
+        entry.id = "01".repeat(16);
+        entry.password = Some("fixture-password".into());
+        codec.seal_fields(&mut entry)?;
+        codec.write(&mut snapshot, &entry)?;
+        let original = codec.entry(&snapshot, &entry.id)?;
+        assert!(original.password == entry.password);
+
+        let mut copy = snapshot.clone();
+        copy.entries.get_mut(&[1; 16]).unwrap().revision += 1;
+        assert!(matches!(codec.entry(&copy, &entry.id), Err(Error::Corrupt)));
+        copy.entries
+            .insert([2; 16], snapshot.entries[&[1; 16]].clone());
+        assert!(matches!(
+            codec.entry(&copy, &"02".repeat(16)),
+            Err(Error::Corrupt)
+        ));
+        let mut wrong_vault = codec.vault_id;
+        wrong_vault[0] ^= 1;
+        let other = Codec {
+            vault_id: wrong_vault,
+            daily: &daily,
+        };
+        assert!(matches!(
+            other.entry(&snapshot, &entry.id),
+            Err(Error::Corrupt)
+        ));
+        assert!(codec.entry(&snapshot, &entry.id)?.password == original.password);
+        Ok(())
+    }
+
+    #[test]
     fn transfer_interoperates_with_external_argon2_and_xchacha_vector() {
         // Independent fixture: Node crypto.argon2Sync + libsodium XChaCha20-Poly1305.
         // Salt = 00..0f, nonce = 00..17. The password includes both spaces.
@@ -427,6 +512,17 @@ mod tests {
             33, 88, 188, 56, 149, 122, 107, 180, 244, 71, 11, 215, 30, 40, 23, 1, 59, 148, 44, 49,
         ];
         let body = br#"{"accounts":[]}"#;
+        // Check both primitives independently, including the outgoing framing.
+        // Node crypto.argon2Sync: Argon2id, memory 65536 KiB, passes 3, parallelism 4.
+        let salt = std::array::from_fn(|i| i as u8);
+        let nonce = std::array::from_fn(|i| i as u8);
+        let key = derive(password, &salt).unwrap();
+        assert_eq!(
+            data_encoding::HEXLOWER.encode(&key[..]),
+            "9f291a120bfbf4e061e9c6223010bd58cca54dbea818879475e08876744b9f7f"
+        );
+        let prefix = &file[..TRANSFER_PREFIX];
+        assert_eq!(encrypt(&key, &nonce, prefix, prefix, body).unwrap(), file);
         assert_eq!(&decrypt_transfer(password, &file).unwrap()[..], body);
         for i in [0, 8, 10, 11, 29, 36] {
             let mut bad = file;

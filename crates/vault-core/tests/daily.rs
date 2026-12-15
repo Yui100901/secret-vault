@@ -286,6 +286,22 @@ fn delete_first_middle_and_last_codes_preserves_survivors_in_both_formats() -> R
         entry.backup_codes = codes.clone();
     }
     vault.import(&serde_json::to_vec(&doc).unwrap(), None)?;
+    // A password grant or a preview of a different code must not disclose
+    // which codes were previously used. The imported second code was used.
+    let id = &doc.layout.all_ids[0];
+    for field in ["password", "backup:0"] {
+        let grant = vault.show(id, field, MASTER)?;
+        assert!(grant.used_backups.is_empty());
+        assert!(serde_json::to_value(&grant)
+            .unwrap()
+            .get("usedBackups")
+            .is_none());
+    }
+    for field in ["all", "backupCodes", "backup:1"] {
+        let grant = vault.show(id, field, MASTER)?;
+        assert_eq!(grant.used_backups, [1]);
+        assert!(vault.visible_value(id, "backup:1", &grant.token)? == codes[1].value);
+    }
     for (position, id) in doc.layout.all_ids.iter().enumerate() {
         let mut edit = Draft::default();
         edit.remove_backups.push(position);
@@ -294,6 +310,7 @@ fn delete_first_middle_and_last_codes_preserves_survivors_in_both_formats() -> R
         expected.remove(position);
         let grant = vault.show(id, "backupCodes", MASTER)?;
         for (i, code) in expected.iter().enumerate() {
+            assert_eq!(grant.used_backups.contains(&i), code.used_at.is_some());
             assert!(vault.visible_value(id, &format!("backup:{i}"), &grant.token)? == code.value);
         }
     }

@@ -1,6 +1,18 @@
 # Sourced by package.sh, smoke.sh and the standalone release verifier.
 # All callers enable errexit and pipefail. A failed check must stop distribution.
 
+# Resolve this before verify_release changes into the download directory.
+sv_tauri_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../src-tauri" && pwd -P)
+
+check_release_build() {
+  local info="$1/Contents/Info.plist" tag=$2 expected
+  expected=$(plutil -extract bundle.macOS.bundleVersion raw "$sv_tauri_dir/tauri.macos.conf.json") || return 1
+  [[ $expected =~ ^[1-9][0-9]*$ &&
+     $tag == "$(plutil -extract version raw "$sv_tauri_dir/tauri.conf.json")" &&
+     $expected == "$(plutil -extract CFBundleVersion raw "$info")" ]] ||
+    { echo 'Version or CFBundleVersion differs from the reviewed checkout.' >&2; return 1; }
+}
+
 require_team() {
   [[ ${SV_MAC_TEAM_ID:-} =~ ^[A-Z0-9]{10}$ ]] ||
     { echo 'Set the independently verified Developer ID team.' >&2; return 1; }
@@ -8,7 +20,7 @@ require_team() {
 
 check_developer_id() {
   local file=$1 identifier=$2
-  require_team
+  require_team || return 1
   # Require the Apple Developer ID Application certificate extension, our
   # team and the expected code identifier, not just any valid signature.
   codesign --verify --strict -R="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$SV_MAC_TEAM_ID\" and identifier \"$identifier\"" "$file"
@@ -26,6 +38,7 @@ check_app() {
   case $mode in
     test) codesign --display --verbose=2 "$bundle" 2>&1 | grep -F 'Signature=adhoc' ;;
     release)
+      check_release_build "$bundle" "$tag"
       check_developer_id "$bundle" "$identifier"
       xcrun stapler validate "$bundle"
       spctl --assess --type execute --verbose=2 "$bundle"
@@ -43,7 +56,7 @@ notarize() {
     --wait --output-format json > "$result" || return 1
   [[ $(plutil -extract status raw "$result") == Accepted ]] ||
     { echo 'Apple did not accept the submission.' >&2; return 1; }
-  xcrun stapler staple "$target"
+  xcrun stapler staple "$target" || return 1
   xcrun stapler validate "$target"
 }
 
@@ -54,6 +67,10 @@ verify_release() (
   tmp=$(mktemp -d)
   trap 'if [[ $mounted == yes ]]; then hdiutil detach "$tmp/image" || exit 1; fi; rm -rf "$tmp"' EXIT
   cd "$dir"
+  local file
+  for file in "$name.dmg" "$name.app.zip" "$name.sha256"; do
+    [[ -s $file && -f $file && ! -L $file ]] || { echo "Invalid release file: $file" >&2; exit 1; }
+  done
   shasum -a 256 "$name.dmg" "$name.app.zip" > "$tmp/digests"
   cmp "$tmp/digests" "$name.sha256"
   check_developer_id "$name.dmg" com.yui100901.secretvault.dmg
@@ -73,7 +90,6 @@ verify_release() (
   check_app "$archive" "$tag" release
   cmp "$app/Contents/MacOS/secret-vault" "$archive/Contents/MacOS/secret-vault"
   build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
-  [[ -n $build && $build == "$(plutil -extract CFBundleVersion raw "$archive/Contents/Info.plist")" ]]
   echo "PASS Developer ID $SV_MAC_TEAM_ID, notarized DMG and APP.ZIP, build $build"
   cat "$tmp/digests"
 )

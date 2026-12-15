@@ -64,6 +64,7 @@ pub(crate) fn parse_json(data: &[u8]) -> Result<Transfer> {
 }
 
 // Whitespace on headers is incidental. Whitespace on values may be part of a credential.
+#[derive(Default)]
 struct Columns {
     name: Option<usize>,
     url: Option<usize>,
@@ -76,32 +77,27 @@ struct Columns {
 }
 
 impl Columns {
-    fn parse(headers: &StringRecord) -> Result<Self> {
-        let headers: Vec<_> = headers
-            .iter()
-            .map(|s| s.trim().to_ascii_lowercase())
-            .collect();
-        let find = |aliases: &[&str]| -> Result<Option<usize>> {
-            let mut matches = headers
-                .iter()
-                .enumerate()
-                .filter(|(_, h)| aliases.contains(&h.as_str()));
-            let first = matches.next().map(|(index, _)| index);
-            if matches.next().is_some() {
+    // Only normalized column names may reach this point, from either header
+    // detection or the user's explicit mapping. Reject ambiguous assignments.
+    fn parse(names: &[String]) -> Result<Self> {
+        let mut columns = Self::default();
+        for (i, name) in names.iter().enumerate() {
+            let slot = match name.as_str() {
+                "" => continue,
+                "name" => &mut columns.name,
+                "url" => &mut columns.url,
+                "username" => &mut columns.username,
+                "password" => &mut columns.password,
+                "email" => &mut columns.email,
+                "phone" => &mut columns.phone,
+                "note" => &mut columns.note,
+                "totp" => &mut columns.totp,
+                _ => return Err(Error::Invalid),
+            };
+            if slot.replace(i).is_some() {
                 return Err(Error::Invalid);
             }
-            Ok(first)
-        };
-        let columns = Self {
-            name: find(&["name", "title"])?,
-            url: find(&["url", "website", "origin"])?,
-            username: find(&["username", "login"])?,
-            password: find(&["password"])?,
-            email: find(&["email"])?,
-            phone: find(&["phone"])?,
-            note: find(&["note", "notes"])?,
-            totp: find(&["otpauth", "totp"])?,
-        };
+        }
         if [
             columns.username,
             columns.password,
@@ -114,6 +110,36 @@ impl Columns {
             return Err(Error::Unsupported);
         }
         Ok(columns)
+    }
+}
+
+// Return a safe field hint and whether the header is recognized for automatic
+// import. Never echo an arbitrary cell from a file without a header into the UI.
+fn column_hint(header: &str) -> (&'static str, bool) {
+    match header.trim().to_ascii_lowercase().as_str() {
+        "name" | "title" => ("name", true),
+        "url" | "website" | "origin" => ("url", true),
+        "username" | "login" => ("username", true),
+        "password" => ("password", true),
+        "email" => ("email", true),
+        "phone" => ("phone", true),
+        "note" | "notes" => ("note", true),
+        "otpauth" | "totp" => ("totp", true),
+        // Firefox metadata has no corresponding vault fields.
+        "httprealm"
+        | "formactionorigin"
+        | "guid"
+        | "timecreated"
+        | "timelastused"
+        | "timepasswordchanged" => ("", true),
+        "服务" | "名称" | "标题" => ("name", false),
+        "入口" | "网址" => ("url", false),
+        "账号" | "用户名" => ("username", false),
+        "口令" | "密码" => ("password", false),
+        "邮箱" => ("email", false),
+        "电话" => ("phone", false),
+        "说明" | "备注" => ("note", false),
+        _ => ("", false),
     }
 }
 
@@ -132,50 +158,29 @@ pub(crate) fn read_csv(bytes: &[u8], mapping: Option<&[String]>) -> Result<Csv> 
         return Err(Error::Invalid);
     }
     let columns = if let Some(names) = mapping {
-        if names.len() != headers.len()
-            || names.iter().any(|n| {
-                !matches!(
-                    n.as_str(),
-                    "" | "name"
-                        | "url"
-                        | "username"
-                        | "password"
-                        | "email"
-                        | "phone"
-                        | "note"
-                        | "totp"
-                )
-            })
-        {
+        if names.len() != headers.len() {
             return Err(Error::Invalid);
         }
-        Columns::parse(&StringRecord::from(names.to_vec()))?
-    } else if let Ok(c) = Columns::parse(headers) {
-        c
+        Columns::parse(names)?
     } else {
-        // Do not echo arbitrary cells from a file with no header into the UI.
-        let hints = headers
-            .iter()
-            .map(|h| {
-                match h.trim().to_ascii_lowercase().as_str() {
-                    "服务" | "名称" | "标题" | "name" | "title" => "name",
-                    "入口" | "网址" | "url" | "website" | "origin" => "url",
-                    "账号" | "用户名" | "username" | "login" => "username",
-                    "口令" | "密码" | "password" => "password",
-                    "邮箱" | "email" => "email",
-                    "电话" | "phone" => "phone",
-                    "说明" | "备注" | "note" | "notes" => "note",
-                    "otpauth" | "totp" => "totp",
-                    _ => "",
-                }
-                .to_string()
-            })
-            .collect();
-        let count = reader.records().count();
-        if count == 0 {
-            return Err(Error::Invalid);
+        // A partially recognized header could silently drop a password.
+        let mut automatic = true;
+        let mut hints = Vec::with_capacity(headers.len());
+        for header in headers {
+            let (field, known) = column_hint(header);
+            automatic &= known;
+            hints.push(field.to_owned());
         }
-        return Ok(Csv::Map(hints, count));
+        match Columns::parse(&hints) {
+            Ok(columns) if automatic => columns,
+            _ => {
+                let count = reader.records().count();
+                if count == 0 {
+                    return Err(Error::Invalid);
+                }
+                return Ok(Csv::Map(hints, count));
+            }
+        }
     };
     Ok(Csv::Rows(
         reader

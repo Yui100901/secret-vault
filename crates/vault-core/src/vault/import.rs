@@ -73,11 +73,16 @@ enum Input {
 
 fn parse(bytes: &[u8], mapping: Option<&[String]>) -> Result<Input> {
     let first = bytes.trim_ascii_start();
-    // JSON arrays and truncated/unknown binary envelopes must not fall through
-    // to column mapping. A valid transfer always starts with a JSON object.
+    // A truncated JSON object can begin with a quoted property and a colon.
+    // Never offer its remaining lines as CSV rows, even with a custom mapping.
+    let missing_brace = first
+        .strip_prefix(b"\"")
+        .and_then(|rest| rest.splitn(2, |b| *b == b'"').nth(1))
+        .is_some_and(|tail| tail.trim_ascii_start().starts_with(b":"));
     if first
         .strip_prefix(b"[")
         .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"{"))
+        || missing_brace
         || first.starts_with(b"PVLT")
     {
         return Err(Error::Invalid);
@@ -347,8 +352,11 @@ impl Vault {
             return Err(Error::Invalid);
         }
         let added = accepted.len();
+        let mut modes_changed = false;
         if let Some(source) = batch.layout {
             if layout.all_ids.is_empty() {
+                modes_changed = layout.all_mode != source.all_mode
+                    || layout.favorites_mode != source.favorites_mode;
                 layout.all_mode = source.all_mode;
                 layout.favorites_mode = source.favorites_mode;
             }
@@ -377,7 +385,7 @@ impl Vault {
             codec.write(&mut next, &entry)?;
         }
         check()?;
-        let state = if added == 0 {
+        let state = if added == 0 && !modes_changed {
             self.list()?
         } else {
             self.commit(next, Some(layout), check)?

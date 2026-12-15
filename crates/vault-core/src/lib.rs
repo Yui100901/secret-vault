@@ -18,6 +18,7 @@ pub enum Error {
     Unsupported,
     Cancelled,
     Io,
+    FileBusy,
     Browser,
     Expired,
 }

@@ -68,8 +68,8 @@ def fill(name, value):
     ''', name, value), name)
 
 
-def native_file(path):
-    if wayland and path.suffix != '.pvault':
+def choose_file(path):
+    if wayland and path.parent != home:
         shutil.copyfile(path, home / path.name)
     click('dialog .primary')
     if not wayland:
@@ -78,12 +78,181 @@ def native_file(path):
                        timeout=8, check=True)
         time.sleep(.5)
         subprocess.run(['xdotool', 'key', 'Return'], timeout=5, check=True)
-    if path.suffix == '.csv':
-        click('dialog [data-review="yes"]')
+
+
+def transfer_complete():
     wait(lambda: js("return !document.querySelector('dialog[open]') || !!document.querySelector('dialog [role=alert]')"),
          'GTK file selection')
     if js("return !!document.querySelector('dialog[open]')"):
         raise RuntimeError('Transfer rejected after native file selection')
+
+
+def import_csv(name, review):
+    click('button[aria-label="导入账号"]')
+    choose_file(fixtures / 'csv' / name)
+    if review:
+        wait(lambda: js("return !!document.querySelector('dialog [data-review=yes]:enabled')"),
+             'CSV review ' + name)
+    else:
+        # A standard file without conflicts must not require another click.
+        transfer_complete()
+
+
+def csv_batch(samples, repeat=False):
+    count = 8 if repeat else 0
+    for name, rows in samples.items():
+        expected = []
+        for i, reason in enumerate(rows, 1):
+            if reason == 'new' and not repeat:
+                continue
+            code = {'new': 'conflict', 'batch_duplicate': 'duplicate'}.get(reason, reason)
+            expected.append([i, code])
+        import_csv(name, bool(expected))
+        if expected:
+            actual = js('''return Array.from(document.querySelectorAll('dialog [data-reason][data-row]'),
+                n => [Number(n.dataset.row), n.dataset.reason])''')
+            if actual != expected:
+                raise RuntimeError('Unexpected CSV classifications: ' + name)
+            if js("return !!document.querySelector('dialog input:checked')"):
+                raise RuntimeError('Conflict defaulted to keep both')
+            click('dialog [data-review=yes]')
+            transfer_complete()
+        added = len(rows) - len(expected)
+        count += added
+        if js("return document.querySelectorAll('.select-entry').length") != count:
+            raise RuntimeError('Unexpected account count after ' + name)
+        print('PASS native CSV', name, 'added', added, 'skipped', len(expected))
+
+
+def csv_checks():
+    expected = json.loads((fixtures / 'csv-expected.json').read_text())
+    mapping = '05-needs-mapping.csv'
+    samples = {name: expected[name] for name in sorted(expected) if name != mapping}
+    confirm = 'dialog [data-review="yes"]'
+    database = home / 'data/com.yui100901.secretvault/vault.sqlite3'
+    wait(lambda: js("return !!document.querySelector('.shell')"), 'empty vault')
+    initial = database.read_bytes()
+    import_csv(mapping, True)
+    if js("return Array.from(document.querySelectorAll('dialog select'), n => n.value)") != [
+            'name', 'url', 'username', 'password', 'note']:
+        raise RuntimeError('Incorrect column mapping')
+    click(confirm)
+    wait(lambda: js("return !document.querySelector('dialog select')"), 'mapped row preview')
+    if initial != database.read_bytes():
+        raise RuntimeError('Mapping wrote before confirmation')
+    click(confirm)
+    transfer_complete()
+    if not js("""
+        return document.querySelector('.account h1')?.textContent === '自定义格式'
+            && document.querySelector('.select-entry span')?.textContent === 'demo'
+            && !!document.querySelector('button[aria-label="查看敏感备注"]')
+            && !document.querySelector('.account .note')
+    """):
+        raise RuntimeError('Incorrect mapped account or private note classification')
+    click('.detail-footer .danger')
+    fill('master', master)
+    click('dialog .destructive')
+    wait(lambda: js("return !document.querySelector('dialog[open], .select-entry')"), 'empty test vault')
+    print('PASS native CSV mapping, explicit confirmation and private note')
+
+    csv_batch(samples)
+    before = database.read_bytes()
+    import_csv(mapping, True)
+    if js("return document.querySelectorAll('dialog select').length") != 5:
+        raise RuntimeError('Unknown header did not prompt for mapping')
+    click('dialog .actions button[type="button"]')
+    transfer_complete()
+    if before != database.read_bytes():
+        raise RuntimeError('Cancelled CSV mapping changed the vault')
+    print('PASS native CSV 14 rows: 8 new, 1 duplicate, 3 conflicts, 1 invalid, 1 awaiting mapping')
+
+    # Enrich a record before replay. Default skips must preserve the entire DB,
+    # including extra credentials and favorite order, not just the count.
+    wait(lambda: js("return document.hasFocus()"), 'focus after CSV chooser')
+    click('.list-row:first-child .select-entry')
+    click('.account .tools button:last-child')
+    fill('totp', 'JBSWY3DPEHPK3PXP')
+    js("""document.querySelector('[name=totp]').dispatchEvent(new Event('input', {bubbles:true}))""")
+    wait(lambda: js("return !!document.querySelector('.totp-editor [role=status]')"), 'TOTP review')
+    fill('backupCodes', '000042')
+    click('dialog .primary')
+    wait(lambda: js('''return !!document.querySelector('.account .otp')
+        && !!document.querySelector('button[aria-label^="查看备用码"]')'''), 'edited CSV account')
+    click('.list-row:first-child .star')
+    wait(lambda: js("return !!document.querySelector('.list-row:first-child .marked')"), 'favorite')
+    enriched = database.read_bytes()
+    csv_batch(samples, repeat=True)
+    if enriched != database.read_bytes():
+        raise RuntimeError('Default reimport rewrote the vault')
+    print('PASS native CSV reimport preserved the enriched vault byte for byte')
+
+
+def restore_checks():
+    # All files and the database belong to this runner's disposable profile.
+    database = home / 'data/com.yui100901.secretvault/vault.sqlite3'
+    source = home / 'original.svault'
+    rotated = 'Synthetic-Rotated-02'
+
+    def unlock(password):
+        wait(lambda: js("return !!document.querySelector('.welcome')"), 'locked after transition')
+        fill('master', password)
+        click('.welcome .primary')
+        wait(lambda: js("return document.querySelectorAll('.select-entry').length === 11"), 'unlock all records')
+
+    def verify_snapshot(path):
+        if path.stat().st_mode & 0o777 != 0o600 or not path.read_bytes().startswith(b'PVLTSNP1'):
+            raise RuntimeError('Expected a private vault snapshot')
+
+    unlock(master)
+    click('button[aria-label="整库备份与恢复"]')
+    choose_file(source)
+    transfer_complete()
+    verify_snapshot(source)
+    click('button[aria-label="修改主密码"]')
+    fill('master', master)
+    fill('password', rotated)
+    fill('repeat', rotated)
+    click('dialog .primary')
+    unlock(rotated)
+    for cancel in (True, False):
+        protected = home / ('before-cancel.svault' if cancel else 'before-replace.svault')
+        before = database.read_bytes()
+        click('button[aria-label="整库备份与恢复"]')
+        click('dialog form > button[type=button]')
+        fill('master', rotated)
+        choose_file(protected)
+        wait(lambda: js("return !!document.querySelector('dialog form > strong')"), 'verified rollback copy')
+        verify_snapshot(protected)
+        if cancel:
+            fill('master', rotated)
+            choose_file(source)
+            wait(lambda: js("return !!document.querySelector('dialog [role=alert]')"), 'reject incorrect snapshot master')
+            if before != database.read_bytes():
+                raise RuntimeError('Failed verification changed the vault')
+        fill('master', master)
+        choose_file(source)
+        wait(lambda: js("return !!document.querySelector('dialog .destructive:disabled')"), 'require explicit confirmation')
+        if cancel:
+            click('dialog .actions button[type=button]')
+            transfer_complete()
+            if before != database.read_bytes():
+                raise RuntimeError('Cancelled restore changed the vault')
+            click('button[aria-label="锁定密码本"]')
+            unlock(rotated)
+        else:
+            click('dialog input[type=checkbox]')
+            click('dialog .destructive')
+            unlock(master)
+    click('.list-row:nth-child(9) .select-entry')
+    click('button[aria-label^="查看备用码"]')
+    fill('master', master)
+    click('dialog .primary')
+    wait(lambda: js("return !!document.querySelector('.backup-list li:nth-child(2) .used-code')"),
+         'backup status after replacement')
+    click('button[aria-label="锁定密码本"]')
+    wait(lambda: js("return !!document.querySelector('.welcome') && !document.querySelector('.used-code')"),
+         'hide status on lock')
+    print('PASS native snapshot, master rotation, wrong password, cancellation, replacement and restored backup status')
 
 
 def clipboard():
@@ -103,9 +272,13 @@ def exercise():
     fill('master', master)
     fill('confirm', master)
     click('.welcome .primary')
+    csv_checks()
     click('button[aria-label="导入账号"]')
-    native_file(fixtures / 'transfer/all.json')
-    wait(lambda: js("return document.querySelectorAll('.select-entry').length === 3"), 'JSON import')
+    choose_file(fixtures / 'transfer/all.json')
+    transfer_complete()
+    wait(lambda: js("return document.querySelectorAll('.select-entry').length === 11"), 'JSON import')
+    # The original JSON fixture follows the eight manually ordered CSV accounts.
+    click('.list-row:nth-child(9) .select-entry')
     print('PASS native JSON import')
     for pos in (1, 2):
         click('button[aria-label^="打开网址 ' + str(pos) + ' "]')
@@ -131,17 +304,14 @@ def exercise():
             other.terminate()
     wait(lambda: js("return document.hasFocus() && !document.querySelector('.revealed')"),
          'focus restored without the secret')
-    click('button[aria-label="导入账号"]')
-    native_file(fixtures / 'csv/01-chromium.csv')
-    wait(lambda: js("return document.querySelectorAll('.select-entry').length > 3 && !document.querySelector('.revealed')"),
-         'CSV import and hide on focus loss')
-    print('PASS reauthentication, focus loss and native CSV import')
+    print('PASS reauthentication and hide on external focus loss')
     click('button[aria-label="导出全部账号"]')
     fill('filePassword', 'Synthetic-transfer-only-02')
     fill('repeat', 'Synthetic-transfer-only-02')
     fill('master', master)
     backup = home / 'transfer.pvault'
-    native_file(backup)
+    choose_file(backup)
+    transfer_complete()
     if backup.stat().st_mode & 0o777 != 0o600 or not backup.read_bytes().startswith(b'PVLTFILE'):
         raise RuntimeError('Expected private encrypted file')
     # Re-arm Secret Vault's sensitive clipboard timer after the last chooser.
@@ -156,6 +326,7 @@ def exercise():
     if clipboard() != replacement:
         raise RuntimeError('Overwrote another application’s clipboard')
     print('PASS native encrypted export, private file mode and preserved clipboard')
+    restore_checks()
 
 
 browser = home / 'browser'

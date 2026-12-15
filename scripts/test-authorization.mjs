@@ -18,6 +18,10 @@ export async function testAuthorization(page) {
   }
   await page.setViewportSize({ width: 1080, height: 760 })
   await page.clock.install({ time: new Date(periodStart - 60000) })
+  const markers = ['fixture-only', 'key-only', 'seed-only', 'fixture-note', 'test-file-password']
+  let logged = false
+  const observe = msg => { if (markers.some(value => msg.text().includes(value))) logged = true }
+  page.on('console', observe)
   await page.goto('http://tauri.localhost/')
   await button('解锁').waitFor()
   await page.clock.pauseAt(new Date(periodStart))
@@ -27,6 +31,11 @@ export async function testAuthorization(page) {
     const fixture = window.vaultTest
     ipc.invoke = async (command, args) => {
       const r = args?.request
+      if (r?.op === 'importFile') throw 'FILE_BUSY'
+      if (fixture.holdSuccess && ['copy', 'copyTotp'].includes(r?.op)) {
+        await new Promise(res => { fixture.finishSuccess = res })
+        return
+      }
       if (r?.op === 'totp') {
         const period = Math.floor(Date.now() / 30000)
         const result = { code: period % 2 ? '000222' : '000111', expiresAt: (period + 1) * 30 }
@@ -153,6 +162,39 @@ export async function testAuthorization(page) {
     await page.waitForFunction(() => !!window.vaultTest.rejectCopy)
   }
   await unlock()
+  for (const [name, leave] of [
+    ['复制用户名', () => page.evaluate(() => window.dispatchEvent(new Event('blur')))],
+    ['复制当前动态验证码', () => page.locator('.select-entry').nth(1).click()],
+  ]) {
+    await page.evaluate(() => { window.vaultTest.holdSuccess = true })
+    await button(name).click()
+    await page.waitForFunction(() => !!window.vaultTest.finishSuccess)
+    await leave()
+    await page.evaluate(async () => {
+      const f = window.vaultTest
+      f.holdSuccess = false
+      f.finishSuccess()
+      delete f.finishSuccess
+      window.dispatchEvent(new Event('focus'))
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
+    assert.equal(await page.locator('.toast').count(), 0, 'Stale success must not confirm a copy')
+  }
+  console.log('PASS delayed username and TOTP copy replies after blur and account switch')
+
+  for (const [open, submit, busy, cancel, toggle] of [
+    ['导入账号', '选择文件并导入', /另一个文件操作/, '取消', 'Switch to English'],
+    ['Import accounts', 'Choose file and import', /Another file operation/, 'Cancel', '切换到简体中文'],
+  ]) {
+    await button(open).click()
+    const filePassword = page.locator('[name=filePassword]')
+    await filePassword.fill('test-file-password')
+    await button(submit).click()
+    assert.match(await page.getByRole('alert').innerText(), busy)
+    assert.equal(await filePassword.inputValue(), '')
+    await button(cancel).click()
+    await button(toggle).click()
+  }
   await queueCopy()
   await page.evaluate(() => window.vaultTest.handlers['vault-locked']())
   await button('解锁').waitFor()
@@ -171,4 +213,18 @@ export async function testAuthorization(page) {
   await page.evaluate(() => window.vaultTest.rejectCopy())
   await button('解锁').waitFor()
   console.log('PASS only a current session LOCKED reply locks the vault')
+
+  // Inspect only this isolated browser context. Never print any captured data.
+  const clean = await page.evaluate(async markers => {
+    const rendered = document.body.textContent + Array.from(document.querySelectorAll('input, textarea'), n => n.value).join('')
+    return !markers.some(value => rendered.includes(value))
+      && Object.keys(localStorage).every(key => key === 'secret-vault.locale')
+      && localStorage.getItem('secret-vault.locale') === 'zh-CN'
+      && sessionStorage.length === 0 && document.cookie === ''
+      && (await indexedDB.databases()).length === 0
+      && (!window.caches || (await caches.keys()).length === 0)
+  }, markers)
+  page.off('console', observe)
+  assert(clean && !logged, 'Unexpected browser persistence, rendered secret or console marker')
+  console.log('PASS bilingual busy picker, cleared file password and browser storage after lock')
 }

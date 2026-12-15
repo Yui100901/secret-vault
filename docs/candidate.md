@@ -1,16 +1,16 @@
 # 候选版本核对
 
-本轮开发版为 **v0.12.0**，用于测试会话撤销、跨设备迁移、恢复与构建检查。正式版版本、设备签收人和发布日期尚未确定。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
+本轮开发版为 **v0.13.0**，用于测试会话撤销、跨设备迁移、恢复与构建检查。正式版版本、设备签收人和发布日期尚未确定。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
 
 ## 确定同一份源码
 
-从干净检出执行以下检查。示例使用合入 #82 的 0.11.0 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
+从干净检出执行以下检查。示例使用合入 #83 的 0.12.0 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
 
 ```sh
 git status --porcelain
 git rev-parse HEAD 'HEAD^{tree}'
-node scripts/check-build.mjs --previous 9b517bb541f97c24e14d5b2760f3f5a30a29469e
-node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs
+node scripts/check-build.mjs --previous d0de810b52845896b03f3bdf44ba06a4851cb275
+node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs
 pnpm install --frozen-lockfile
 pnpm run check
 pnpm run test:ui
@@ -18,13 +18,14 @@ cargo fmt --all -- --check
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked -p vault-core -- --test-threads=2
+bash scripts/compatibility/test-upgrade.sh
 pnpm run build:desktop:debug
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
 git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 ```
 
 - 使用仓库指定的 Node.js 24、pnpm 11.25.0 和稳定版 Rust。`test:ui` 会先执行生产构建，再用 Chromium 测试模拟的原生命令。核心测试中忽略的 `installed_vault` 只在隔离的 Linux 和 macOS 安装任务中执行。
-- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.11.0 到 0.12.0 的 Android versionCode 应从 11000 递增为 12000，macOS 构建号从 11 递增为 12。安装任务还会检查实际 APK 和 APP。
+- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.12.0 到 0.13.0 的 Android versionCode 应从 12000 递增为 13000，macOS 构建号从 12 递增为 13。安装任务还会检查实际 APK 和 APP。
 - 将四端安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
 - 逐项核对两套 Cargo 依赖与 pnpm 锁文件的安全公告，记录检查日期、来源、受影响版本、可达性、处置及复测。可在联网的审查环境执行 `pnpm audit`、`cargo audit` 和 `cargo audit --file src-tauri/Cargo.lock`。缺少公告数据时标记待验。独立复核见 [#63](https://github.com/Yui100901/secret-vault/issues/63) 和 [#65](https://github.com/Yui100901/secret-vault/issues/65)。
 
@@ -40,7 +41,9 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 ## 兼容性与设备验证
 
-保留 v0.2.0 原库和一份已验证可恢复的加密备份，在隔离环境验证升级。CI 的 0.0.0 是同源码的低版本测试包，不能证明真实旧版升级成功。旧库和迁移文件的区别见[格式表](../README.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
+[旧库兼容性测试](../scripts/compatibility/test-upgrade.sh) 使用仓库历史中的 v0.2.0 源码（bc51f21）和当时的依赖锁文件，在临时目录生成虚构库。当前核心只打开其副本，核对两套布局、关联、凭据和 TOTP，再改密重启、恢复快照并分别导入两版加密文件。最后逐字节检查原库。运行时需在本机保留该提交，脚本退出后删除临时目录。
+
+安装版验收时，保留 v0.2.0 原库和一份已验证可恢复的加密备份，在隔离环境验证升级。CI 的 0.0.0 是同源码的低版本测试包，不能证明真实旧版升级成功。旧库和迁移文件的区别见[格式表](../README.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
 
 | 优先级 | 环境与运行时 | 待实测内容 |
 | --- | --- | --- |
