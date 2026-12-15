@@ -992,3 +992,60 @@ fn restore_denies_damage_cancellation_and_concurrent_creation() -> Result<()> {
     second.unlock(WRONG)?;
     Ok(())
 }
+
+#[test]
+fn empty_locked_and_reopened_vaults_enforce_their_own_access_boundaries() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("boundaries.sqlite");
+    let mut vault = Vault::open(&path)?;
+    for bad in ["", "1234567", "密码本测试用例"] {
+        assert_eq!(vault.create(bad).err(), Some(Error::Invalid));
+        assert_eq!(vault.status(), "empty");
+    }
+    vault.create(MASTER)?;
+    let saved = vault.save(account(), None, None)?;
+    let id = &saved.layout.all_ids[0];
+    let grant = vault.show(id, "password", MASTER)?;
+    vault.lock();
+    assert_eq!(vault.create(WRONG).err(), Some(Error::Conflict));
+    assert_eq!(vault.status(), "locked");
+    assert_eq!(vault.touch(), Err(Error::Locked));
+    assert_eq!(vault.list().err(), Some(Error::Locked));
+    assert_eq!(vault.totp(id).err(), Some(Error::Locked));
+    assert_eq!(
+        vault.show(id, "password", MASTER).err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(
+        vault.visible_value(id, "password", &grant.token).err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(vault.save(account(), None, None).err(), Some(Error::Locked));
+    assert_eq!(vault.favorite(id, true).err(), Some(Error::Locked));
+    assert_eq!(vault.remove(id, MASTER).err(), Some(Error::Locked));
+    assert_eq!(vault.snapshot(&saved.version).err(), Some(Error::Locked));
+    for format in ["csv", "json", "encrypted"] {
+        assert_eq!(
+            vault.export(format, MASTER, Some(WRONG), None).err(),
+            Some(Error::Locked)
+        );
+    }
+
+    let reopened = vault.unlock(MASTER)?;
+    assert_ne!(reopened.version, saved.version);
+    assert_eq!(vault.require_version(&saved.version), Err(Error::Conflict));
+    assert_eq!(
+        vault.visible_value(id, "password", &grant.token).err(),
+        Some(Error::Expired)
+    );
+    drop(vault);
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(vault.create(WRONG).err(), Some(Error::Conflict));
+    assert_eq!(vault.unlock(WRONG).err(), Some(Error::Auth));
+    assert_eq!(vault.status(), "locked");
+    let recovered = vault.unlock(MASTER)?;
+    assert_eq!(recovered.layout.all_ids, saved.layout.all_ids);
+    assert!(recovered.layout.favorite_ids.is_empty());
+    assert_eq!(vault.reveal(id, "password", MASTER)?, PASSWORD);
+    Ok(())
+}

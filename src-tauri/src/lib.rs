@@ -2,8 +2,12 @@
 #[cfg(target_os = "android")]
 mod android;
 mod browser;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -276,7 +280,6 @@ impl Bridge {
     }
 
     // Never wait for a KDF, a file picker or a clipboard callback on the UI thread.
-    #[cfg(any(target_os = "android", target_os = "macos"))]
     fn lock_now(&self, app: &AppHandle) {
         use tauri::Emitter;
         let epoch = self.revoke();
@@ -869,6 +872,10 @@ pub fn run() {
             handle.plugin(android::init())?;
             #[cfg(target_os = "macos")]
             macos::observe(&handle);
+            #[cfg(target_os = "windows")]
+            windows::observe(&handle)?;
+            #[cfg(target_os = "linux")]
+            linux::observe(&handle);
             thread::Builder::new()
                 .name("vault-expiry".into())
                 .spawn(move || loop {

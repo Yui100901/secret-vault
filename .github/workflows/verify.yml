@@ -26,6 +26,28 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked -p vault-core -- --test-threads=2
 
+  ui:
+    name: Bilingual UI regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Record test environment
+        run: |
+          git rev-parse HEAD 'HEAD^{tree}'
+          node --version
+          pnpm --version
+          google-chrome --version
+      - run: pnpm run test:ui
+
   desktop:
     name: Windows desktop build
     runs-on: windows-latest
