@@ -14,7 +14,9 @@ function remember(e: ClipboardEvent<HTMLTextAreaElement>) {
 }
 export function exactValue(form: HTMLFormElement, name:string) {
   const input=form.elements.namedItem(name)
-  if (!(input instanceof HTMLTextAreaElement)) return ''
+  // A disabled replacement is an explicit removal, even if the user typed
+  // something before choosing Remove. Keep the draft in the DOM for Undo.
+  if (!(input instanceof HTMLTextAreaElement) || input.disabled) return ''
   let i=0
   const original=endings.get(input)
   return input.value.replace(/\n/g,()=>original?.[i++] ?? '\n')

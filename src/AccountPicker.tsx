@@ -2,23 +2,18 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Search, X } from 'lucide-react'
 import type { Account } from './api'
 import { useLanguage } from './i18n'
-import { accountName, Avatar } from './ui'
-
-function matches(account: Account, text: string) {
-  return [account.name, ...account.aliases, ...account.urls, account.username, account.email, account.phone]
-    .some(value => value.toLowerCase().includes(text))
-}
+import { accountHint, accountName, Avatar, matchesAccount } from './ui'
 
 function suggestions(accounts: Account[], provider: string, query: string) {
   const term = query.trim().toLowerCase()
-  if (term) return accounts.filter(account => matches(account, term))
+  if (term) return accounts.filter(account => matchesAccount(account, term))
   const hint = provider.trim().toLowerCase()
   if (!hint) return accounts
   // Suggest the provider first, without hiding other accounts.
   const preferred: Account[] = []
   const others: Account[] = []
   for (const account of accounts) {
-    if (matches(account, hint)) preferred.push(account)
+    if (matchesAccount(account, hint)) preferred.push(account)
     else others.push(account)
   }
   return preferred.concat(others)
@@ -27,13 +22,12 @@ function suggestions(accounts: Account[], provider: string, query: string) {
 function AccountLabel({ account }: { account: Account }) {
   const { t } = useLanguage()
   const name = accountName(account, t)
-  const details = [account.username, account.email, account.phone]
-    .filter((value, i, all) => value && value !== name && all.indexOf(value) === i)
+  const details = accountHint(account, t)
   return <>
     <Avatar name={name}/>
     <span className="picker-identity">
       <strong dir="auto">{name}</strong>
-      {details.length > 0 && <small dir="auto">{details.join(' · ')}</small>}
+      {details && <small dir="auto">{details}</small>}
     </span>
   </>
 }

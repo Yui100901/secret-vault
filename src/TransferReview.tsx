@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Account, ImportPreview } from './api'
 import { identity } from './LoginLinks'
+import { accountHint, accountName, matchesAccount } from './ui'
 import { useLanguage } from './i18n'
 
 export function toggle<T>(all:T[],value:T) {
@@ -23,11 +24,10 @@ export function ExportScope({accounts,scope,setScope,busy}:{
         <button type="button" onClick={()=>setScope([])}>{t.selectNone}</button>
       </div>
       <div className="scope-list">
-        {accounts.filter(a=>[a.name,a.phone,a.email,a.username,...a.urls,...a.aliases]
-          .some(s=>s.toLowerCase().includes(match))).map(a=>
+        {accounts.filter(a=>matchesAccount(a,match)).map(a=>
           <label key={a.id} className="check-line"><input type="checkbox" checked={scope.includes(a.id)}
             onChange={()=>setScope(toggle(scope,a.id))}/>
-            <span>{identity(a,t)}<small>{[a.email,a.phone,a.urls[0]].filter(Boolean).join(' · ')}</small></span>
+            <span>{accountName(a,t)}<small>{accountHint(a,t,true)}</small></span>
           </label>)}
       </div>
     </fieldset>
