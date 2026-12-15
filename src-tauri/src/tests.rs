@@ -97,6 +97,27 @@ fn queued_work_does_not_survive_lock() {
     bridge.revoke();
     assert_eq!(bridge.require_open(prior), Err(Error::Locked));
     assert_eq!(bridge.require_open(bridge.current()), Err(Error::Locked));
+    // Repeated suspend / resume notifications are harmless. Reopening with a
+    // new master-password check never revalidates the old queued request.
+    bridge.revoke();
+    bridge
+        .run(bridge.current(), true, |v| v.unlock("fixture-only"))
+        .unwrap();
+    assert!(bridge.require_open(bridge.current()).is_ok());
+    assert_eq!(
+        bridge.run(prior, false, |_| -> Result<()> {
+            panic!("stale command was executed");
+        }),
+        Err(Error::Locked)
+    );
+    let current = bridge.current();
+    let delayed = bridge.run(current, false, |v| {
+        let reply = v.list()?;
+        bridge.revoke();
+        Ok(reply)
+    });
+    assert_eq!(delayed.err(), Some(Error::Locked));
+    assert_eq!(bridge.require_open(bridge.current()), Err(Error::Locked));
 }
 
 #[cfg(unix)]
