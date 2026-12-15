@@ -24,8 +24,8 @@ jobs:
           persist-credentials: false
       - name: Relay legacy v1 and linked v2 fixtures
         run: |
-          SV_RELAY_OUT="linux-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-          SV_RELAY_OUT="linux-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+          SV_RELAY_OUT="$GITHUB_WORKSPACE/linux-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_OUT="$GITHUB_WORKSPACE/linux-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
           test -s "linux-v1.pvault" && test -s "linux-v2.pvault"
       - uses: actions/upload-artifact@v7
         with:
@@ -48,8 +48,8 @@ jobs:
           name: synthetic-linux
       - name: Relay legacy v1 and linked v2 fixtures
         run: |
-          SV_RELAY_IN="linux-v1.pvault" SV_RELAY_OUT="macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-          SV_RELAY_IN="linux-v2.pvault" SV_RELAY_OUT="macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+          SV_RELAY_IN="$GITHUB_WORKSPACE/linux-v1.pvault" SV_RELAY_OUT="$GITHUB_WORKSPACE/macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_IN="$GITHUB_WORKSPACE/linux-v2.pvault" SV_RELAY_OUT="$GITHUB_WORKSPACE/macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
           test -s "macos-v1.pvault" && test -s "macos-v2.pvault"
       - uses: actions/upload-artifact@v7
         with:
@@ -72,5 +72,5 @@ jobs:
           name: synthetic-macos
       - name: Relay legacy v1 and linked v2 fixtures
         run: |
-          SV_RELAY_IN="macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-          SV_RELAY_IN="macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+          SV_RELAY_IN="$GITHUB_WORKSPACE/macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_IN="$GITHUB_WORKSPACE/macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
