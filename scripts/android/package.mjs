@@ -93,7 +93,9 @@ function build() {
   run('keytool', ['-genkeypair', '-keystore', key, '-storetype', 'PKCS12', '-alias', 'test',
     '-storepass:env', 'SV_TEST_PASS', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '365',
     '-dname', 'CN=Secret Vault temporary test build'], env)
-  run('java', [...signer, 'sign', '--ks', key, '--ks-pass', 'env:SV_TEST_PASS', '--out', apk, unsigned], env)
+  // Distribute a self-contained APK. No incremental-install .idsig sidecar.
+  run('java', [...signer, 'sign', '--ks', key, '--ks-pass', 'env:SV_TEST_PASS',
+    '--v4-signing-enabled', 'false', '--out', apk, unsigned], env)
   run('java', [...signer, 'verify', '--verbose', '--print-certs', apk])
   run(exe('zipalign'), ['-c', '-P', '16', '4', apk])
   const dump = (...args) => execFileSync(exe('aapt'), ['dump', ...args], { encoding: 'utf8' })
