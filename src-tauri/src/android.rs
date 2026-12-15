@@ -148,7 +148,26 @@ pub(super) fn import_file(
     epoch: u64,
     restoring: bool,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let mut file = choose(app, bridge, epoch, "", restoring)?;
+    let file = choose(app, bridge, epoch, "", restoring)?;
+    read_document(file, bridge, epoch, restoring, MAX_FILE)
+}
+
+pub(super) fn import_image(
+    app: &AppHandle,
+    bridge: &Bridge,
+    epoch: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let file = choose(app, bridge, epoch, "qr", false)?;
+    read_document(file, bridge, epoch, false, super::qr::MAX_IMAGE)
+}
+
+fn read_document(
+    mut file: File,
+    bridge: &Bridge,
+    epoch: u64,
+    restoring: bool,
+    max: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
     // Content providers may return a pipe without a meaningful file length.
     let mut bytes = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
@@ -170,7 +189,7 @@ pub(super) fn import_file(
         if n == 0 {
             break;
         }
-        if bytes.len() + n > MAX_FILE as usize {
+        if bytes.len() + n > max as usize {
             return Err(Error::Invalid);
         }
         bytes.try_reserve(n).map_err(|_| Error::Io)?;

@@ -22,14 +22,24 @@ function Totp({ id, notify }: { id: string; notify: (message: string) => void })
     let live = true
     let timer: number
     let expiry = 0
+    let previous = 0
     async function tick() {
       const now = Math.floor(Date.now() / 1000)
       setTime(now)
-      if (now >= expiry) {
+      // Clock corrections can move us back into a different TOTP interval.
+      if (now >= expiry || now < previous) {
         setCurrent(null)
         try {
           const next = await api.totp(id)
           if (!live) return
+          const received = Math.floor(Date.now() / 1000)
+          // A response queued across a rollover must never flash the old code.
+          if (received < now || received >= next.expiresAt) {
+            expiry = 0
+            timer = window.setTimeout(tick, 100)
+            return
+          }
+          setTime(received)
           expiry = next.expiresAt
           setCurrent(next)
         } catch {
@@ -37,6 +47,7 @@ function Totp({ id, notify }: { id: string; notify: (message: string) => void })
           return
         }
       }
+      previous = now
       if (live) timer = window.setTimeout(tick, 1000 - Date.now() % 1000)
     }
     void tick()
@@ -73,7 +84,7 @@ function Verify({ challenge, id, cancel, verified }: {
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
   const copy = challenge.action === 'copy'
-  return <Modal title={copy ? t.copyField(challenge.label) : t.showField(challenge.label)} onClose={cancel} busy={busy}>
+  return <Modal title={copy ? t.copyField(challenge.label) : t.showField(challenge.label)} onClose={cancel}>
     <form autoComplete="off" className="dialog-body stack" onSubmit={e => {
       e.preventDefault()
       const master = takeValue(e.currentTarget, 'master')
@@ -93,7 +104,7 @@ function Verify({ challenge, id, cancel, verified }: {
         : t.verifyOneHelp}</p>
       <MasterInput initial />
       <Notice code={error} />
-      <div className="actions"><button type="button" disabled={busy} onClick={cancel}>{t.cancel}</button>
+      <div className="actions"><button type="button" onClick={cancel}>{t.cancel}</button>
         <button className="primary" disabled={busy}>{busy ? t.verifying : copy ? t.verifyCopy : t.verifyShow}</button>
       </div>
     </form>
@@ -147,9 +158,10 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
     void run(async () => {
       try {
         await api.copyVisible(account.id,field,view.token)
-        notify(t.copiedField(label))
+        if (token === generation.current) notify(t.copiedField(label))
       } catch (err) {
-        if (token === generation.current) clear()
+        if (token !== generation.current) return
+        clear()
         throw err
       }
     })
@@ -255,6 +267,10 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       </div>
     </section>}
     {hasSecrets && <p className="security-note"><LockKeyhole size={13} />{view ? t.copyHelp : t.showHelp}</p>}
+    <details className="security-help muted">
+      <summary>{t.securityHelp}</summary>
+      <p>{t.securityLimits}</p>
+    </details>
     <footer className="detail-footer">
       <small>{t.updated(new Date(account.updatedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }))}</small>
       <div className="row">
@@ -265,7 +281,10 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
       </div>
     </footer>
     {challenge && <Verify id={account.id} challenge={challenge} cancel={abandon} verified={value => {
-      if (token !== generation.current || document.hidden) return
+      if (token !== generation.current || document.hidden) {
+        if (value) value.values.length = 0
+        return
+      }
       setChallenge(null)
       if (value === undefined) notify(t.copiedField(challenge.label))
       else show(challenge.field, value, token)

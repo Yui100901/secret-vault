@@ -28,12 +28,19 @@ export function useDisclosure() {
   }, [clear])
   useLayoutEffect(() => {
     if (!view) return
+    const ttl = view.field === 'all' ? 120_000 : 15_000
+    const remaining = view.expiresAt - Date.now()
+    // A backwards wall-clock jump during verification can inflate the TTL.
+    if (!(remaining > 0 && remaining <= ttl)) {
+      clear()
+      return
+    }
     const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-secret-output]'))
     const values = new Map(pending.current)
     pending.current = []
     for (const node of nodes) node.textContent = values.get(node.dataset.secretOutput!) ?? ''
     values.clear()
-    const deadline = performance.now() + Math.max(0, view.expiresAt - Date.now())
+    const deadline = performance.now() + remaining
     let timer: number
     function tick() {
       const left = Math.min(deadline - performance.now(), view!.expiresAt - Date.now())

@@ -6,6 +6,7 @@ mod browser;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod qr;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -73,7 +74,20 @@ enum Request {
     List,
     Touch,
     Lock,
+    ReviewTotp {
+        id: Option<String>,
+        input: Secret,
+    },
+    ScanTotp {
+        version: String,
+        id: Option<String>,
+    },
+    DismissTotp {
+        token: String,
+    },
     Save {
+        #[serde(rename = "totpToken")]
+        totp_token: Option<String>,
         version: String,
         draft: Box<Draft>,
         id: Option<String>,
@@ -169,6 +183,7 @@ enum Reply {
     State(State),
     Revealed(vault_core::ViewGrant),
     Code(Code),
+    TotpReview(vault_core::TotpReview),
     Permit(String),
     Restore(vault_core::RestoreReview),
     Imported(ImportOutcome),
@@ -203,6 +218,10 @@ impl PendingClear {
             #[cfg(target_os = "android")]
             retry_on_focus: false,
         }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        now >= self.deadline
     }
 
     fn owns(&self, text: &str) -> bool {
@@ -386,11 +405,11 @@ impl Bridge {
 
     fn copy(
         &self,
-        app: &AppHandle,
         generation: u64,
         vault: &mut Vault,
         ticket: u64,
         value: impl FnOnce(&mut Vault) -> Result<String>,
+        write: impl FnOnce(&str) -> Result<()>,
     ) -> Result<Reply> {
         let mut pending = self.clipboard.lock().map_err(|_| Error::Io)?;
         self.check(generation)?;
@@ -401,9 +420,7 @@ impl Bridge {
         let secret = Secret(value(vault)?);
         self.check_view(ticket)?;
         self.check(generation)?;
-        app.clipboard()
-            .write_secret(secret.0.as_str())
-            .map_err(|_| Error::Io)?;
+        write(&secret)?;
         *pending = Some(PendingClear::new(&secret));
         Ok(Reply::Done)
     }
@@ -426,7 +443,7 @@ impl Bridge {
         if !force
             && !pending
                 .as_ref()
-                .is_some_and(|clip| Instant::now() >= clip.deadline)
+                .is_some_and(|clip| clip.due(Instant::now()))
         {
             return;
         }
@@ -521,12 +538,17 @@ fn pick_output(app: &AppHandle, format: &str) -> Result<PathBuf> {
 
 #[cfg(not(target_os = "android"))]
 fn read_input(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    read_limited(path, MAX_FILE)
+}
+
+#[cfg(not(target_os = "android"))]
+fn read_limited(path: &Path, max: u64) -> Result<Zeroizing<Vec<u8>>> {
     if !fs::metadata(path).map_err(|_| Error::Io)?.is_file() {
         return Err(Error::Invalid);
     }
     let mut file = File::open(path).map_err(|_| Error::Io)?;
     let meta = file.metadata().map_err(|_| Error::Io)?;
-    if !meta.is_file() || !(1..=MAX_FILE).contains(&meta.len()) {
+    if !meta.is_file() || !(1..=max).contains(&meta.len()) {
         return Err(Error::Invalid);
     }
     let len = meta.len() as usize;
@@ -618,6 +640,36 @@ fn dispatch(
 ) -> Result<Reply> {
     // Do not hold the vault lock while a native picker is visible or waiting on disk.
     let request = match request {
+        Request::ScanTotp { version, id } => {
+            // Bound peak memory even if several IPC requests arrive together.
+            static READING: Mutex<()> = Mutex::new(());
+            let _guard = READING.try_lock().map_err(|_| Error::Invalid)?;
+            bridge.require_version(epoch, &version)?;
+            #[cfg(target_os = "android")]
+            let bytes = android::import_image(app, bridge, epoch)?;
+            #[cfg(not(target_os = "android"))]
+            let bytes = {
+                let path = app
+                    .dialog()
+                    .file()
+                    .add_filter("QR", &["png", "jpg", "jpeg"])
+                    .blocking_pick_file()
+                    .ok_or(Error::Cancelled)?
+                    .into_path()
+                    .map_err(|_| Error::Unsupported)?;
+                bridge.require_open(epoch)?;
+                read_limited(&path, qr::MAX_IMAGE)?
+            };
+            bridge.require_open(epoch)?;
+            let decoded = qr::decode(&bytes)?;
+            drop(bytes);
+            let input = std::str::from_utf8(&decoded).map_err(|_| Error::Invalid)?;
+            return bridge.run(epoch, false, |v| {
+                v.require_version(&version)?;
+                v.review_totp(id.as_deref(), input, true)
+                    .map(Reply::TotpReview)
+            });
+        }
         Request::OpenWebsite { id, position } => {
             let url = bridge.run(epoch, false, |v| v.website(&id, position))?;
             bridge.require_open(epoch)?;
@@ -713,6 +765,7 @@ fn dispatch(
             | Request::ChangeMaster { .. }
             | Request::ConfirmRestore { .. }
     );
+    let write = |text: &str| app.clipboard().write_secret(text).map_err(|_| Error::Io);
     bridge.run(epoch, transition, |v| match request {
         Request::Status => Ok(Reply::Status(v.status())),
         Request::Create { master } => v.create(&master).map(Reply::State),
@@ -759,16 +812,28 @@ fn dispatch(
             v.touch()?;
             Ok(Reply::Done)
         }
+        Request::ReviewTotp { id, input } => v
+            .review_totp(id.as_deref(), &input, false)
+            .map(Reply::TotpReview),
+        Request::DismissTotp { token } => {
+            v.dismiss_totp(&token);
+            Ok(Reply::Done)
+        }
         Request::Save {
             version,
             draft,
             id,
             master,
+            totp_token,
         } => {
             v.require_version(&version)?;
-            v.save_checked(*draft, id.as_deref(), master.as_deref(), || {
-                bridge.check(epoch)
-            })
+            let check = || bridge.check(epoch);
+            match totp_token {
+                Some(token) => {
+                    v.save_with_qr(&token, *draft, id.as_deref(), master.as_deref(), check)
+                }
+                None => v.save_checked(*draft, id.as_deref(), master.as_deref(), check),
+            }
             .map(Reply::State)
         }
         Request::Remove {
@@ -800,29 +865,37 @@ fn dispatch(
             if bridge.issued.load(Ordering::SeqCst) != ticket {
                 return Err(Error::Expired);
             }
-            bridge.copy(app, epoch, v, ticket, |v| {
-                v.visible_value(&id, &field, &token)
-            })
+            bridge.copy(
+                epoch,
+                v,
+                ticket,
+                |v| v.visible_value(&id, &field, &token),
+                write,
+            )
         }
         Request::Copy { id, field, master } => {
+            bridge.check_view(ticket)?;
             let mut text = Secret(v.reveal(&id, &field, &master)?);
             drop(master);
-            bridge.copy(app, epoch, v, ticket, move |_| {
-                Ok(std::mem::take(&mut text.0))
-            })
+            bridge.copy(
+                epoch,
+                v,
+                ticket,
+                move |_| Ok(std::mem::take(&mut text.0)),
+                write,
+            )
         }
         Request::Totp { id } => v.totp(&id).map(Reply::Code),
         Request::CopyTotp { id } => {
-            let mut code = v.totp(&id)?;
-            bridge.copy(app, epoch, v, ticket, |_| {
-                Ok(std::mem::take(&mut code.code))
-            })
+            // Sample the current period after waiting for any clipboard cleanup.
+            bridge.copy(epoch, v, ticket, |v| v.totp(&id).map(|c| c.code), write)
         }
         Request::OpenWebsite { .. }
         | Request::PrepareRestore { .. }
         | Request::ReviewRestore { .. }
         | Request::Snapshot { .. }
         | Request::Conceal
+        | Request::ScanTotp { .. }
         | Request::ImportFile { .. }
         | Request::ExportFile { .. } => Err(Error::Invalid),
     })

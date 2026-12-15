@@ -27,8 +27,12 @@ fn now_ms() -> u64 {
 
 impl Access {
     pub(super) fn valid(&self, snapshot: &Snapshot) -> bool {
-        Instant::now() < self.deadline
-            && now_ms() < self.expires_at
+        self.valid_at(snapshot, Instant::now(), now_ms())
+    }
+
+    fn valid_at(&self, snapshot: &Snapshot, monotonic: Instant, wall_ms: u64) -> bool {
+        monotonic < self.deadline
+            && wall_ms < self.expires_at
             && key(&self.id)
                 .ok()
                 .and_then(|k| snapshot.entries.get(&k))
@@ -162,7 +166,18 @@ mod tests {
         for (name, ttl) in [("password", 15), ("all", 120)] {
             let grant = v.show(&id, name, master)?;
             let original = v.session()?.view.as_ref().unwrap().deadline;
-            v.visible_value(&id, "password", &grant.token)?;
+            // Check both clocks at exact elapsed seconds, including 14 and 119.
+            for elapsed in [0, 1, ttl - 1, ttl] {
+                let remaining = ttl - elapsed;
+                let session = v.session()?;
+                let view = session.view.as_ref().unwrap();
+                let at = original - Duration::from_secs(remaining);
+                let wall = grant.expires_at - 1000 * remaining;
+                assert_eq!(view.valid_at(&session.snapshot, at, wall), elapsed < ttl);
+                if elapsed < ttl {
+                    assert_eq!(v.visible_value(&id, "password", &grant.token)?, "sample");
+                }
+            }
             let view = v.session()?.view.as_mut().unwrap();
             assert_eq!(view.deadline, original);
             assert!(

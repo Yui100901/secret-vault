@@ -16,6 +16,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
 mod edit;
+mod provision;
+pub use provision::TotpReview;
 mod snapshot;
 pub use snapshot::{RestoreReview, RollbackCopy};
 mod import;
@@ -50,6 +52,7 @@ pub struct Vault {
 struct Session {
     version: String,
     pending: Option<import::Pending>,
+    provision: Option<provision::Pending>,
     restore_permit: Option<String>,
     snapshot: Snapshot,
     daily: Daily,
@@ -139,6 +142,12 @@ impl Vault {
     }
     fn expire(&mut self) {
         if let Some(s) = &mut self.active {
+            if s.provision
+                .as_ref()
+                .is_some_and(|p| Instant::now() >= p.deadline)
+            {
+                s.provision = None;
+            }
             if s.view
                 .as_ref()
                 .is_some_and(|grant| !grant.valid(&s.snapshot))
@@ -189,6 +198,7 @@ impl Vault {
         self.initialized = true;
         self.active = Some(Session {
             pending: None,
+            provision: None,
             restore_permit: None,
             version,
             daily,
@@ -204,6 +214,7 @@ impl Vault {
         let daily = crypto::unlock(&snapshot.header, master)?;
         let session = Session {
             pending: None,
+            provision: None,
             restore_permit: None,
             version: random_id()?,
             daily,
@@ -246,6 +257,7 @@ impl Vault {
         self.store.commit(Some(&session.snapshot), &next)?;
         self.staged = None;
         session.pending = None;
+        session.provision = None;
         session.restore_permit = None;
         session.version = state.version.clone();
         session.snapshot = next;
@@ -458,15 +470,23 @@ impl Vault {
         }
     }
     pub fn totp(&mut self, id: &str) -> Result<Code> {
+        self.totp_with_clock(id, || {
+            OffsetDateTime::now_utc()
+                .unix_timestamp()
+                .try_into()
+                .map_err(|_| Error::Invalid)
+        })
+    }
+
+    // The clock stays native. Sample after decrypting so a queued copy always
+    // uses its own period, independent of the code last sent to the WebView.
+    fn totp_with_clock(&mut self, id: &str, clock: impl FnOnce() -> Result<u64>) -> Result<Code> {
         let s = self.session()?;
         let mut entry = s.entry(id)?;
         let secret = s.codec().otp_secret(&entry)?;
         let otp = entry.totp.as_mut().ok_or(Error::Invalid)?;
         otp.secret = secret;
-        let now = OffsetDateTime::now_utc()
-            .unix_timestamp()
-            .try_into()
-            .map_err(|_| Error::Invalid)?;
+        let now = clock()?;
         let code = otp::generate(otp, now)?;
         Ok(Code {
             code,
@@ -572,6 +592,40 @@ fn list_parts<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn totp_rechecks_the_current_period_without_refreshing_activity() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::open(&dir.path().join("clock.db"))?;
+        let master = "example test";
+        vault.create(master)?;
+        let seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let mut draft = Draft::default();
+        draft.name = "clock".into();
+        draft.totp = seed.into();
+        let id = vault.save(draft, None, None)?.layout.all_ids[0].clone();
+        let last = vault.session()?.last;
+        // RFC 4226 Appendix D, counters 1 and 2, then a backwards time change.
+        for (instant, expected, expiry) in
+            [(59, "287082", 60), (60, "359152", 90), (59, "287082", 60)]
+        {
+            let code = vault.totp_with_clock(&id, || Ok(instant))?;
+            assert_eq!(code.code, expected);
+            assert_eq!(code.expires_at, expiry);
+            assert_eq!(vault.session()?.last, last);
+            assert!(vault.session()?.view.is_none());
+        }
+        let mut draft = Draft::default();
+        draft.name = "custom".into();
+        draft.totp = format!("otpauth://totp/Test?secret={seed}&digits=8&period=60");
+        vault.save(draft, Some(&id), Some(master))?;
+        let code = vault.totp_with_clock(&id, || Ok(60))?;
+        assert_eq!(code.code, "94287082");
+        assert_eq!(code.expires_at, 120);
+        vault.session()?.last -= IDLE;
+        assert_eq!(vault.totp(&id).err(), Some(Error::Locked));
+        Ok(())
+    }
+
     #[test]
     fn inactivity_revokes_access_even_without_ui() -> Result<()> {
         let dir = tempfile::tempdir().unwrap();

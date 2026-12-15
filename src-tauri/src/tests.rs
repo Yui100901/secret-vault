@@ -76,12 +76,10 @@ fn system_file_limits_and_no_overwrite() {
     assert_eq!(std::fs::metadata(interrupted).unwrap().len(), 0);
 }
 
-#[test]
-fn queued_work_does_not_survive_lock() {
-    let dir = tempfile::tempdir().unwrap();
-    let bridge = Bridge {
+fn test_bridge(path: &Path) -> Bridge {
+    Bridge {
         session: Mutex::new(Session {
-            vault: Vault::open(&dir.path().join("test.sqlite")),
+            vault: Vault::open(path),
             generation: 0,
         }),
         epoch: AtomicU64::new(0),
@@ -89,7 +87,13 @@ fn queued_work_does_not_survive_lock() {
         issued: AtomicU64::new(0),
         clipboard: Mutex::new(None),
         closing: AtomicBool::new(false),
-    };
+    }
+}
+
+#[test]
+fn queued_work_does_not_survive_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = test_bridge(&dir.path().join("test.sqlite"));
     bridge.run(0, true, |v| v.create("fixture-only")).unwrap();
     assert_eq!(bridge.require_open(0), Err(Error::Locked));
     assert!(bridge.require_open(1).is_ok());
@@ -165,4 +169,84 @@ fn snapshot_write_is_verified_and_never_overwrites() {
     assert_eq!(read_input(&path).unwrap().as_slice(), bytes);
     let mut file = File::open(path).unwrap();
     assert_eq!(verify_copy(&mut file, b"wrong length"), Err(Error::Io));
+}
+
+#[test]
+fn pending_copies_recheck_view_and_session_before_writing() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = test_bridge(&dir.path().join("clipboard.sqlite"));
+    bridge.run(0, true, |v| v.create("example master"))?;
+    let epoch = bridge.current();
+    let mut clipboard = "unrelated".to_owned();
+    let mut write = |text: &str| {
+        clipboard = text.to_owned();
+        Ok(())
+    };
+    bridge.run(epoch, false, |v| {
+        let ticket = bridge.view_epoch.load(Ordering::SeqCst);
+        let delayed = bridge.copy(
+            epoch,
+            v,
+            ticket,
+            |_| {
+                // Blur or cancellation while verification is still running.
+                bridge.conceal();
+                Ok("obsolete".into())
+            },
+            &mut write,
+        );
+        assert_eq!(delayed.err(), Some(Error::Expired));
+        let stale = bridge.copy(epoch, v, ticket, |_| panic!("stale operation"), &mut write);
+        assert_eq!(stale.err(), Some(Error::Expired));
+        Ok(())
+    })?;
+    assert_eq!(clipboard, "unrelated");
+    assert!(bridge.clipboard.lock().unwrap().is_none());
+
+    let ticket = bridge.view_epoch.load(Ordering::SeqCst);
+    let locked = bridge.run(epoch, false, |v| {
+        bridge.copy(
+            epoch,
+            v,
+            ticket,
+            |_| {
+                bridge.revoke();
+                Ok("obsolete".into())
+            },
+            |_| panic!("copy survived a lock"),
+        )
+    });
+    assert_eq!(locked.err(), Some(Error::Locked));
+    assert!(bridge.clipboard.lock().unwrap().is_none());
+    Ok(())
+}
+
+#[test]
+fn repeated_copy_replaces_the_cleanup_deadline() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = test_bridge(&dir.path().join("repeat.sqlite"));
+    bridge.run(0, true, |v| v.create("example master"))?;
+    let epoch = bridge.current();
+    let ticket = bridge.view_epoch.load(Ordering::SeqCst);
+    let copy = |value: &str| {
+        bridge.run(epoch, false, |v| {
+            bridge.copy(epoch, v, ticket, |_| Ok(value.to_owned()), |_| Ok(()))
+        })
+    };
+    assert_eq!(CLIP_LIFETIME, Duration::from_secs(30));
+    copy("old")?;
+    let first_deadline = {
+        let mut pending = bridge.clipboard.lock().unwrap();
+        let first = pending.as_mut().unwrap();
+        first.deadline -= Duration::from_secs(5);
+        first.deadline
+    };
+    copy("new")?;
+    let pending = bridge.clipboard.lock().unwrap();
+    let next = pending.as_ref().unwrap();
+    assert!(!next.due(first_deadline));
+    assert!(next.due(next.deadline));
+    assert!(next.owns("new"));
+    assert!(!next.owns("old"));
+    Ok(())
 }
