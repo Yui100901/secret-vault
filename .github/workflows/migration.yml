@@ -26,10 +26,13 @@ jobs:
         run: |
           SV_RELAY_OUT="linux-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
           SV_RELAY_OUT="linux-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+          test -s "linux-v1.pvault" && test -s "linux-v2.pvault"
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-linux
-          path: 'linux-v?.pvault'
+          path: |
+            linux-v1.pvault
+            linux-v2.pvault
           retention-days: 1
           if-no-files-found: error
   return:
@@ -47,10 +50,13 @@ jobs:
         run: |
           SV_RELAY_IN="linux-v1.pvault" SV_RELAY_OUT="macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
           SV_RELAY_IN="linux-v2.pvault" SV_RELAY_OUT="macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+          test -s "macos-v1.pvault" && test -s "macos-v2.pvault"
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-macos
-          path: 'macos-v?.pvault'
+          path: |
+            macos-v1.pvault
+            macos-v2.pvault
           retention-days: 1
           if-no-files-found: error
   verify:
