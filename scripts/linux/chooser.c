@@ -23,6 +23,10 @@ static gboolean choose_fixture(gpointer unused) {
         if (!GTK_IS_FILE_CHOOSER_DIALOG(item->data) || !gtk_widget_get_mapped(item->data))
             continue;
 
+        // A save response can leave this dialog mapped while GTK checks the
+        // destination asynchronously. Never assign it the next fixture.
+        if (g_object_get_data(G_OBJECT(item->data), "fixture-confirmed"))
+            continue;
         GtkFileChooser *picker = GTK_FILE_CHOOSER(item->data);
         GtkFileChooserAction action = gtk_file_chooser_get_action(picker);
         g_autofree char *path = g_build_filename(g_get_home_dir(), files[index], NULL);
@@ -42,6 +46,7 @@ static gboolean choose_fixture(gpointer unused) {
             // GTK loads directories asynchronously. Only accept a confirmed match.
             g_autofree char *selected = gtk_file_chooser_get_filename(picker);
             if (g_strcmp0(selected, path) == 0) {
+                g_object_set_data(G_OBJECT(picker), "fixture-confirmed", GINT_TO_POINTER(1));
                 index++;
                 g_print("Confirmed GTK fixture %u\n", index);
                 gtk_dialog_response(GTK_DIALOG(picker), GTK_RESPONSE_ACCEPT);
