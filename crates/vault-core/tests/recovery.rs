@@ -40,6 +40,62 @@ fn inspect(dir: &Path) {
     }
 }
 
+#[test]
+fn revoked_creation_and_layout_changes_leave_no_committed_rows() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(DB);
+    let journal = dir.path().join(JOURNAL);
+    // Trigger revocation once SQLite has written pages, before COMMIT.
+    let revoke_during_write = || {
+        if journal.is_file() {
+            Err(Error::Locked)
+        } else {
+            Ok(())
+        }
+    };
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(
+        vault.create_checked(OTHER, revoke_during_write).err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(vault.status(), "empty");
+    drop(vault);
+
+    let mut vault = Vault::open(&path)?;
+    assert_eq!(vault.status(), "empty");
+    vault.create(MASTER)?;
+    let before = vault.import(SOURCE, None)?.state;
+    let mut reversed = before.layout.all_ids.clone();
+    reversed.reverse();
+    assert_eq!(
+        vault
+            .favorite_checked(&before.layout.favorite_ids[0], false, revoke_during_write)
+            .err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(
+        vault
+            .order_checked("all", reversed, revoke_during_write)
+            .err(),
+        Some(Error::Locked)
+    );
+    assert_eq!(
+        vault
+            .sort_checked("favorites", "nameAsc", revoke_during_write)
+            .err(),
+        Some(Error::Locked)
+    );
+    vault.require_version(&before.version)?;
+    drop(vault);
+
+    let after = Vault::open(&path)?.unlock(MASTER)?;
+    assert_eq!(before.layout.all_ids, after.layout.all_ids);
+    assert_eq!(before.layout.favorite_ids, after.layout.favorite_ids);
+    assert_eq!(before.layout.all_mode, after.layout.all_mode);
+    assert_eq!(before.layout.favorites_mode, after.layout.favorites_mode);
+    Ok(())
+}
+
 fn run_child(action: &str) -> Result<()> {
     let check = || {
         // In DELETE journal mode this file exists after the first page write.

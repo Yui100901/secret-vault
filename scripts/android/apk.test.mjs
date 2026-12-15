@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
+import { androidVersionCode, checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
 
-const options = { identifier: 'example.vault', version: '1.2.3', abi: 'arm64-v8a', minSdkVersion: 24 }
+const options = { identifier: 'example.vault', version: '1.2.3', abi: 'arm64-v8a', android: { minSdkVersion: 24, versionCode: 42 } }
 const info = "package: name='example.vault' versionCode='42' versionName='1.2.3'\nsdkVersion:'24'\nnative-code: 'arm64-v8a'\n"
 const manifest = 'A: android:allowBackup(0x01010280)=(type 0x12)0x0\n'
 
@@ -12,6 +12,7 @@ test('APK must match the expected app, version, ABI and privacy policy', () => {
     info.replace('example.vault', 'another.app'),
     info.replace('1.2.3', '1.2.2'),
     info.replace('42', '0'),
+    info.replace('42', '43'),
     info.replace('24', '21'),
     info.replace('arm64-v8a', 'x86_64'),
     info.trimEnd() + " 'x86_64'",
@@ -19,6 +20,17 @@ test('APK must match the expected app, version, ABI and privacy policy', () => {
   ]) assert.throws(() => checkApk(bad, manifest, options))
   for (const bad of ['', manifest.replace(')0x0', ')0x1'), manifest + 'android.permission.INTERNET']) {
     assert.throws(() => checkApk(info, bad, options))
+  }
+})
+
+test('enforce the configured or semver-derived Tauri versionCode on the actual APK', () => {
+  const derived = { ...options, android: { minSdkVersion: 24 } }
+  assert.equal(checkApk(info.replace('42', '1002003'), manifest, derived), 1002003)
+  assert.throws(() => checkApk(info, manifest, derived))
+  assert.equal(androidVersionCode('0.12.0-rc.1', {}), 12000)
+  assert.throws(() => androidVersionCode('1.0.0', { autoIncrementVersionCode: true }))
+  for (const versionCode of [0, 1.2, '42', -1, 2100000001]) {
+    assert.throws(() => androidVersionCode('1.0.0', { versionCode }))
   }
 })
 

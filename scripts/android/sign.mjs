@@ -12,8 +12,8 @@ import { checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
 const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const read = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
-const { identifier, version } = read('src-tauri/tauri.conf.json')
-const { minSdkVersion } = read('src-tauri/tauri.android.conf.json').bundle.android
+const { identifier, version, bundle } = read('src-tauri/tauri.conf.json')
+const android = { ...bundle.android, ...read('src-tauri/tauri.android.conf.json').bundle.android }
 const abi = 'arm64-v8a'
 const env = process.env
 const tools = join(env.ANDROID_HOME || '', 'build-tools', '36.0.0')
@@ -41,7 +41,7 @@ function inspect(apk) {
   run(sdk('zipalign'), ['-c', '-P', '16', '4', apk])
   const info = run(sdk('aapt'), ['dump', 'badging', apk]).toString()
   const manifest = run(sdk('aapt'), ['dump', 'xmltree', apk, 'AndroidManifest.xml']).toString()
-  const code = checkApk(info, manifest, { identifier, version, minSdkVersion, abi })
+  const code = checkApk(info, manifest, { identifier, version, android, abi })
   checkUpgrade(code, previous)
   return code
 }

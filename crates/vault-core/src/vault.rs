@@ -65,6 +65,16 @@ fn timestamp() -> Result<String> {
         .format(&Rfc3339)
         .map_err(|_| Error::Invalid)
 }
+
+// A source device's clock can be ahead of ours. Preserve the ordering required
+// by the transfer format when a record changes, even after a clock correction.
+fn edit_timestamp(entry: &Entry) -> Result<String> {
+    OffsetDateTime::now_utc()
+        .max(transfer::parse_time(&entry.created_at)?)
+        .max(transfer::parse_time(&entry.updated_at)?)
+        .format(&Rfc3339)
+        .map_err(|_| Error::Invalid)
+}
 fn manual() -> Layout {
     Layout {
         all_mode: "manual".into(),
@@ -177,10 +187,18 @@ impl Vault {
         self.active = None;
     }
     pub fn create(&mut self, master: &str) -> Result<State> {
+        self.create_checked(master, || Ok(()))
+    }
+    pub fn create_checked(
+        &mut self,
+        master: &str,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
         if self.initialized {
             return Err(Error::Conflict);
         }
         check_password(master)?;
+        check()?;
         let (header, daily) = crypto::create(master)?;
         let layout = Codec {
             vault_id: header.vault_id,
@@ -193,7 +211,7 @@ impl Vault {
             entries: Default::default(),
         };
         let version = random_id()?;
-        self.store.commit(None, &snapshot)?;
+        self.store.commit_checked(None, &snapshot, check)?;
         self.staged = None;
         self.initialized = true;
         self.active = Some(Session {
@@ -312,7 +330,7 @@ impl Vault {
         }
         let old = id.map(|id| session.entry(id)).transpose()?;
         let edits = edit::prepare(session, old.as_ref(), &mut draft, master)?;
-        let now = timestamp()?;
+        let now = old.as_ref().map_or_else(timestamp, edit_timestamp)?;
         let mut e = Entry {
             id: match id {
                 Some(id) => id.into(),
@@ -406,22 +424,34 @@ impl Vault {
         for other in &layout.all_ids {
             let mut e = s.entry(other)?;
             if detach_links(&mut e, |target| target != id) {
-                e.updated_at = timestamp()?;
+                e.updated_at = edit_timestamp(&e)?;
                 s.codec().write(&mut next, &e)?;
             }
         }
         check()?;
         self.commit(next, Some(layout), check)
     }
-    fn update_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<()>) -> Result<State> {
+    fn update_layout(
+        &mut self,
+        check: impl Fn() -> Result<()>,
+        change: impl FnOnce(&mut Layout) -> Result<()>,
+    ) -> Result<State> {
         let s = self.session()?;
         let mut layout = s.codec().layout(&s.snapshot)?;
         change(&mut layout)?;
         let next = s.snapshot.clone();
-        self.commit(next, Some(layout), || Ok(()))
+        self.commit(next, Some(layout), check)
     }
     pub fn favorite(&mut self, id: &str, enabled: bool) -> Result<State> {
-        self.update_layout(|l| {
+        self.favorite_checked(id, enabled, || Ok(()))
+    }
+    pub fn favorite_checked(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
+        self.update_layout(check, |l| {
             if !l.all_ids.iter().any(|x| x == id) {
                 return Err(Error::Invalid);
             }
@@ -434,16 +464,32 @@ impl Vault {
         })
     }
     pub fn sort(&mut self, view: &str, mode: &str) -> Result<State> {
+        self.sort_checked(view, mode, || Ok(()))
+    }
+    pub fn sort_checked(
+        &mut self,
+        view: &str,
+        mode: &str,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
         if !matches!(mode, "manual" | "nameAsc" | "updatedDesc") {
             return Err(Error::Invalid);
         }
-        self.update_layout(|l| {
+        self.update_layout(check, |l| {
             *list_parts(l, view)?.1 = mode.into();
             Ok(())
         })
     }
     pub fn order(&mut self, view: &str, ids: Vec<String>) -> Result<State> {
-        self.update_layout(|l| {
+        self.order_checked(view, ids, || Ok(()))
+    }
+    pub fn order_checked(
+        &mut self,
+        view: &str,
+        ids: Vec<String>,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
+        self.update_layout(check, |l| {
             let (current, mode) = list_parts(l, view)?;
             if mode != "manual" || !same_members(current, &ids) {
                 return Err(Error::Invalid);
@@ -545,6 +591,11 @@ impl Vault {
                     });
                 }
                 codec.open_fields(&mut e, &secret)?;
+                // An older client could already have written a time before
+                // creation. Repair only the outgoing copy, never the source.
+                if transfer::parse_time(&e.updated_at)? < transfer::parse_time(&e.created_at)? {
+                    e.updated_at.clone_from(&e.created_at);
+                }
             }
             entries.push(e);
         }
@@ -604,6 +655,32 @@ fn list_parts<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_clock_skew_is_corrected_only_in_export() -> Result<()> {
+        let master = "clock fixture";
+        let mut vault = Vault::open(Path::new(":memory:"))?;
+        vault.create(master)?;
+        let mut draft = Draft::default();
+        draft.username = "synthetic".into();
+        let id = vault.save(draft, None, None)?.layout.all_ids[0].clone();
+        let session = vault.session()?;
+        let mut entry = session.entry(&id)?;
+        entry.created_at = "2099-01-01T00:00:00.125Z".into();
+        entry.updated_at = "2099-01-01T00:00:00Z".into();
+        let mut next = session.snapshot.clone();
+        session.codec().write(&mut next, &entry)?;
+        let state = vault.commit(next, None, || Ok(()))?;
+
+        let bytes = vault.export("json", master, None, None)?;
+        let transfer = transfer::parse_json(&bytes)?;
+        assert_eq!(transfer.entries[0].created_at, entry.created_at);
+        assert_eq!(transfer.entries[0].updated_at, entry.created_at);
+        vault.require_version(&state.version)?;
+        assert_eq!(vault.session()?.entry(&id)?.updated_at, entry.updated_at);
+        Ok(())
+    }
+
     #[test]
     fn totp_rechecks_the_current_period_without_refreshing_activity() -> Result<()> {
         let dir = tempfile::tempdir().unwrap();

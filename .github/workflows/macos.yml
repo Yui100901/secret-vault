@@ -3,12 +3,21 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - 'scripts/check-build.mjs'
       - '.github/workflows/macos.yml'
+      - 'scripts/check-build.mjs'
+      - 'scripts/build-version.mjs'
       - 'scripts/macos/**'
+      - 'src/**'
       - 'src-tauri/**'
+      - 'crates/vault-core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'index.html'
       - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
 
 permissions:
   contents: read

@@ -2,7 +2,7 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.11.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.11.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**源码版本 v0.12.0** · [查看已发布的安装包](https://github.com/Yui100901/secret-vault/releases)。请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
 **English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
@@ -130,6 +130,12 @@ pnpm run build:desktop:debug
 `pnpm run test:ui` 使用本机 Chrome 测试中英文切换、偏好持久化、窄屏、返回键、快捷键和锁定时序，也可以设置 `SV_CHROME` 指向 Chromium。此测试模拟原生调用。各平台安装测试使用单独的临时环境。跨平台迁移工作流只传递由公开测试样本生成的加密文件，在 Linux、macOS 和返回的 Linux 环境中分别建库，核对完整字段、收藏与排序。
 
 界面文案集中在 [简体中文](src/i18n/zh-CN.ts) 和 [English](src/i18n/en.ts)。添加文案时同步更新两份资源，运行 `pnpm check` 检查翻译键与参数类型。账号名称、备注等用户数据保留原文。
+
+### 候选验证与故障恢复
+
+[版本与构建核对](docs/candidate.md) · [撤回演练与隔离恢复](docs/rollback-drill.md)
+
+设备时间回拨或来源设备时间超前时，编辑与解除关联会保留记录的时间顺序。导出 JSON 或加密迁移文件时，旧记录中早于创建时间的更新时间会在导出副本中校正，原库保持不变。
 
 ### 构建 Windows 安装包
 

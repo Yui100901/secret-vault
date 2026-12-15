@@ -1,7 +1,20 @@
+// Match the pinned Tauri CLI's AndroidConfig. A generated tauri.properties file
+// is not tracked here, so it cannot serve as a reproducible release counter.
+export function androidVersionCode(version, android) {
+  if (android.autoIncrementVersionCode) throw new Error('Non-reproducible Android autoIncrementVersionCode')
+  const [major, minor, patch] = version.split('-')[0].split('.').map(Number)
+  const code = android.versionCode ?? (major * 1_000_000 + minor * 1_000 + patch)
+  if (!Number.isInteger(code) || code <= 0 || code > 2_100_000_000) {
+    throw new Error('Invalid Android versionCode')
+  }
+  return code
+}
+
 // Apply the same application, architecture and privacy checks before and after signing.
-export function checkApk(info, manifest, { identifier, version, minSdkVersion, abi }) {
+export function checkApk(info, manifest, { identifier, version, android, abi }) {
+  const { minSdkVersion } = android
   const pkg = /^package: name='([^']+)' versionCode='([1-9]\d*)' versionName='([^']+)'/.exec(info)
-  if (!pkg || pkg[1] !== identifier || pkg[3] !== version || Number(pkg[2]) > 2100000000 ||
+  if (!pkg || pkg[1] !== identifier || pkg[3] !== version || Number(pkg[2]) !== androidVersionCode(version, android) ||
       !info.includes(`sdkVersion:'${minSdkVersion}'`) || /^native-code: (.+)$/m.exec(info)?.[1].trim() !== `'${abi}'` ||
       info.includes('application-debuggable') || !/android:allowBackup[^\n]*0x0\s*$/m.test(manifest) ||
       /android\.permission\.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)/.test(manifest)) {
