@@ -307,6 +307,12 @@ fn update(db: &Connection, old: &Snapshot, new: &Snapshot) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sqlite_runtime_meets_the_bundled_version_floor() {
+        // Check the linked runtime as well as the two workspace lockfiles.
+        assert!(rusqlite::version_number() >= 3_054_000);
+    }
+
     // Deliberately fake envelopes: these tests check storage semantics only.
     fn row(revision: u64, fill: u8) -> Row {
         Row {

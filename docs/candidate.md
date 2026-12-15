@@ -4,12 +4,12 @@
 
 ## 确定同一份源码
 
-从干净检出执行以下检查。把示例中的基线换成实际上一版。浅克隆先获取该标签。没有标签或目标提交时停止比较。
+从干净检出执行以下检查。示例使用合入 #82 的 0.11.0 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
 
 ```sh
 git status --porcelain
 git rev-parse HEAD 'HEAD^{tree}'
-node scripts/check-build.mjs --previous refs/tags/v0.11.0
+node scripts/check-build.mjs --previous 9b517bb541f97c24e14d5b2760f3f5a30a29469e
 node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs
 pnpm install --frozen-lockfile
 pnpm run check
@@ -27,6 +27,16 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 - `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.11.0 到 0.12.0 的 Android versionCode 应从 11000 递增为 12000，macOS 构建号从 11 递增为 12。安装任务还会检查实际 APK 和 APP。
 - 将四端安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
 - 逐项核对两套 Cargo 依赖与 pnpm 锁文件的安全公告，记录检查日期、来源、受影响版本、可达性、处置及复测。可在联网的审查环境执行 `pnpm audit`、`cargo audit` 和 `cargo audit --file src-tauri/Cargo.lock`。缺少公告数据时标记待验。独立复核见 [#63](https://github.com/Yui100901/secret-vault/issues/63) 和 [#65](https://github.com/Yui100901/secret-vault/issues/65)。
+
+## 2026-12-15 依赖核对
+
+使用 pnpm 11.25.0 和 cargo-audit 0.23.0，按 [RustSec 公告库快照](https://github.com/RustSec/advisory-db/tree/e38d1f9528843c0beafa140dfd9f646e74728dec) 离线核对两份 Cargo.lock。此次未检查已撤回的 crate。pnpm audit 返回 0 条公告。正式候选版仍需使用当时的公告库复查。
+
+| 公告 | 本轮处理与复验 |
+| --- | --- |
+| [SQLite](https://rustsec.org/advisories/RUSTSEC-2026-0459.html) | 两套锁文件升级到 rusqlite 0.41.1 和 libsqlite3-sys 0.39.1，内置 SQLite 3.54.1。保留原有库格式。检查链接版本并复跑事务、空间不足、中断与恢复测试。 |
+| [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) | 两份锁文件仍包含 4.1.3，审计工具仍会报告。当前仅由 x25519-dalek 引入，使用稳定版 Rust。公告说明 X25519 的运算不受影响。变更上游依赖、工具链或算法时重新检查，保留告警。 |
+| [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) | 桌面端锁文件的 serde_with 引用 chrono 0.4.46，属于停止维护提醒。后续跟踪上游依赖变化，签收前复核实际目标依赖树。 |
 
 ## 兼容性与设备验证
 
