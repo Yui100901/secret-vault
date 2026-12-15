@@ -224,6 +224,8 @@ button.star.marked { color: #c2830c }
 .moves .icon:disabled { opacity: .27 }
 .moves .icon:hover:not(:disabled) { background: white }
 .list-empty { text-align: center; padding: 24px 8px }
+.security-help summary { cursor: pointer; color: var(--accent) }
+.security-help p { margin-top: 6px }
 .side-note, .security-note { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 7px }
 .side-note { padding: 15px 22px calc(15px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line) }
 .side-note svg { color: var(--green) }
@@ -471,3 +473,7 @@ button.star.marked { color: #c2830c }
 @media (max-width: 340px) {
   .toolbar { gap: 3px; padding-inline: 6px }
 }
+
+.totp-editor { gap: 8px }
+.totp-editor button { white-space: normal; overflow-wrap: anywhere; padding-block: 6px }
+.totp-editor .callout { min-width: 0; overflow-wrap: anywhere }

@@ -86,6 +86,7 @@ internal class DocumentPicker(private val host: MainActivity) {
         }
         val mime = when (extension) {
             "" -> "*/*"
+            "qr" -> "image/*"
             "pvault", "svault" -> "application/octet-stream"
             "csv" -> "text/csv"
             "json" -> "application/json"
@@ -94,12 +95,14 @@ internal class DocumentPicker(private val host: MainActivity) {
                 return
             }
         }
-        val action = if (extension.isEmpty()) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT
+        val reading = extension.isEmpty() || extension == "qr"
+        val action = if (reading) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT
         val intent = Intent(action).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mime
             putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-            if (extension.isNotEmpty()) putExtra(Intent.EXTRA_TITLE, "secret-vault.$extension")
+            if (extension == "qr") putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/png", "image/jpeg"))
+            if (!reading) putExtra(Intent.EXTRA_TITLE, "secret-vault.$extension")
         }
         val request = Request(invoke, extension)
         pending = request
@@ -160,7 +163,7 @@ internal class DocumentPicker(private val host: MainActivity) {
         val resolver = host.contentResolver
         val signal = request.cancellation
         val extension = request.extension
-        if (extension.isEmpty()) {
+        if (extension.isEmpty() || extension == "qr") {
             val pfd = resolver.openFileDescriptor(uri, "r", signal) ?: return null
             try {
                 // A provider pipe must not trap the command worker after the vault locks.

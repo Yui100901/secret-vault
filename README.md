@@ -2,7 +2,7 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.7.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.7.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**[v0.8.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.8.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
 **English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
@@ -71,6 +71,12 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 - 单项显示 15 秒。「显示全部」只显示当前账号的密码、密钥、TOTP 种子、备用码及其他敏感字段，限时 120 秒。点击「立即隐藏」、切换账号、返回列表或窗口失焦都会结束授权。再次查看需要重新验证。闲置 5 分钟自动锁定。离开设备前可点右上角的「锁定」。
 - Windows 监听系统会话切换、锁屏和睡眠通知。Linux 监听桌面屏保服务和 systemd-logind 的会话与睡眠通知。收到系统离开事件时立即撤销密码库会话，返回后须重新解锁。Linux 桌面服务缺失或未发送通知时，请在离开前手动锁定。Windows 10/11 和 Ubuntu 真实桌面的短时离开及唤醒仍待实测。
 - 桌面端按 Ctrl+F 搜索、Ctrl+N 新增、Ctrl+L 锁定。Mac 使用 ⌘ 键。Android 返回键依次收起明文或对话框、返回列表、清除搜索并锁定。切至后台会锁定，正在使用系统文件选择器时有最多 90 秒的操作时间。
+
+### 添加 TOTP
+
+在「新增」或「编辑账号」中输入 Base32 密钥、粘贴完整的 `otpauth://totp/…` 链接，或点「从图片导入二维码」。核对服务商、账号、算法、位数和周期后保存。替换已保存的密钥需要再次输入主密码。
+
+二维码在本机识别，支持 PNG 和 JPEG 图片或截图。图片限 8 MiB，单边最多 4096 像素，像素总数最多 8,388,608。含多个二维码时，请先裁剪到只剩目标码。识别后 5 分钟内保存，取消或锁定会丢弃识别结果。原图仍包含密钥，请妥善保管。
 
 ### 登录方式与备用码
 

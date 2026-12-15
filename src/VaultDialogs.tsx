@@ -7,6 +7,7 @@ import { useLanguage } from './i18n'
 import { accountName, MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 
 import { LoginEditor, identity } from './LoginLinks'
+import { useTotpEditor } from './TotpEditor'
 import { useDisclosure } from './useDisclosure'
 
 type BaseProps = {
@@ -75,7 +76,9 @@ function makeDraft(form: HTMLFormElement, keyIds: number[]): Draft {
   }
 }
 
-export function EditAccount({ version, account, accounts, cancel, commit }: BaseProps & { account?: Account; accounts: Account[] }) {
+export function EditAccount({ version, account, accounts, cancel, commit, picking }: BaseProps & {
+  account?: Account; accounts: Account[]; picking: (open:boolean) => void
+}) {
   const [review]=useState(version)
   const { t } = useLanguage()
   const custom=useCustomFields(account)
@@ -101,19 +104,24 @@ export function EditAccount({ version, account, accounts, cancel, commit }: Base
     preview.show('backupCodes',result,request)
   }
   const { busy, error, run } = useAction()
+  const totp = useTotpEditor({
+    version: review, id: account?.id, existing: !!account?.hasTotp, disabled: clear.includes('totp'), busy,
+    picking: open => { if (open) preview.clear(); picking(open) },
+  })
   const next = useRef(0)
   const [keys, setKeys] = useState<number[]>([])
   const [confirm, setConfirm] = useState(false)
   const edit = !!account
   const changes = (draft: Draft) => !!account && !!(
-    draft.clear.length || draft.removeKeys.length || draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && draft.totp) ||
+    draft.clear.length || draft.removeKeys.length || draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && (draft.totp || totp.token)) ||
     (account.hasSensitiveNote && draft.sensitiveNote) || (account.backupCount && draft.backupCodes.length) ||
     (account.keyLabels.length && draft.keys.length)
   )
-  return <Modal title={edit ? t.editAccount : t.addAccount} large onClose={cancel} busy={busy}>
+  return <Modal title={edit ? t.editAccount : t.addAccount} large onClose={cancel} busy={busy || totp.scanning}>
     <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
       onSubmit={e => {
         e.preventDefault()
+        if (totp.blocked) return
         const form = e.currentTarget
         void run(async () => {
           const master = takeValue(form, 'master')
@@ -138,7 +146,7 @@ export function EditAccount({ version, account, accounts, cancel, commit }: Base
             window.requestAnimationFrame(() => form.querySelector<HTMLInputElement>('[name=master]')?.focus())
             return
           }
-          const state = await api.save(review,draft, account?.id, master || undefined)
+          const state = await api.save(review,draft, account?.id, master || undefined, totp.token)
           commit(state, edit ? t.accountUpdated : t.accountAdded, account?.id)
         })
       }}>
@@ -192,10 +200,7 @@ export function EditAccount({ version, account, accounts, cancel, commit }: Base
           setKeys(current => [...current, id])
         }}><Plus size={16} />{t.addKey}</button>
       </div>
-      <label>{t.totpSecret}
-        <input type="password" name="totp" disabled={clear.includes('totp')} data-sensitive="" autoComplete="off"
-          placeholder={account?.hasTotp ? t.keepSecret : t.totpHint} />
-      </label>
+      {totp.editor}
       {account?.hasTotp && clearButton('totp',t.totpSecret)}
       {count > 0 && <section className="stack backup-editor">
         <div className="row between">
@@ -248,10 +253,10 @@ export function EditAccount({ version, account, accounts, cancel, commit }: Base
           <p className="warning">{t.removePending} {[...clear.map(f=>f==='password'?t.password:f==='totp'?t.totpSecret:t.privateNote),
           ...removedKeys.map(i=>account!.keyLabels[i]+' ('+(i+1)+')'),...custom.rows.filter(r=>r.remove).map(r=>r.label)].join(t.separator)}</p>}
         <p>{clearing ? t.verifyClear : t.verifyChanges}</p><MasterInput /></div>}
-      <Notice code={error} />
+      <Notice code={totp.token && error === 'EXPIRED' ? 'TOTP_EXPIRED' : error} />
       <div className="actions">
-        <button type="button" onClick={cancel} disabled={busy}>{t.cancel}</button>
-        <button className="primary" disabled={busy}>{busy ? t.saving : confirm ? t.verifySave : t.save}</button>
+        <button type="button" onClick={cancel} disabled={busy || totp.scanning}>{t.cancel}</button>
+        <button className="primary" disabled={busy || totp.blocked}>{busy ? t.saving : confirm ? t.verifySave : t.save}</button>
       </div>
     </form>
   </Modal>

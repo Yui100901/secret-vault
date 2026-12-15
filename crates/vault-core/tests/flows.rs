@@ -301,12 +301,91 @@ fn interrupted_import_and_stale_writer_leave_no_partial_data() -> Result<()> {
 }
 
 #[test]
+fn ordinary_edits_can_fill_an_empty_secret_without_echoing_it() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("daily.db"))?;
+    v.create(MASTER)?;
+    let mut draft = Draft::default();
+    draft.username = "user@example.test".into();
+    let id = v.save(draft, None, None)?.layout.all_ids[0].clone();
+    v.lock();
+    v.unlock(MASTER)?;
+    v.favorite(&id, true)?;
+    v.sort("favorites", "nameAsc")?;
+    let added = v.save(account(), Some(&id), None)?;
+    let mut edit = Draft::default();
+    edit.name = "ordinary edit".into();
+    edit.note = "public note".into();
+    let updated = v.save(edit, Some(&id), None)?;
+    for state in [added, updated, v.list()?] {
+        assert!(state.entries[0].has_totp && state.entries[0].has_password);
+        excludes(
+            &serde_json::to_vec(&state).unwrap(),
+            &["test-only,", TOKEN, SEED, RECOVERY, PRIVATE],
+        );
+    }
+    assert_eq!(v.totp(&id)?.code.len(), 6);
+    assert_eq!(v.show(&id, "totp", WRONG).err(), Some(Error::Auth));
+    assert!(v.reveal(&id, "totp", MASTER)? == SEED);
+    Ok(())
+}
+
+#[test]
+fn direct_copy_of_same_label_keys_does_not_create_a_grant() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let mut v = Vault::open(&dir.path().join("copy.db"))?;
+    v.create(MASTER)?;
+    let mut entry = account();
+    entry.keys.push(KeyValue {
+        label: entry.keys[0].label.clone(),
+        value: "second-only".into(),
+    });
+    let state = v.save(entry, None, None)?;
+    let id = &state.layout.all_ids[0];
+    for (field, value) in [
+        ("key:0", TOKEN),
+        ("key:1", "second-only"),
+        ("password", PASSWORD),
+        ("totp", SEED),
+        ("sensitiveNote", PRIVATE),
+    ] {
+        assert!(v.reveal(id, field, MASTER)? == value);
+        assert_eq!(v.reveal(id, field, WRONG).err(), Some(Error::Auth));
+        assert_eq!(v.visible_value(id, field, "").err(), Some(Error::Expired));
+    }
+    Ok(())
+}
+
+fn expect_separate_authorization(v: &mut Vault, id: &str) -> Result<()> {
+    let ids = [id.to_owned()];
+    let version = v.list()?.version;
+    assert_eq!(v.remove(id, WRONG).err(), Some(Error::Auth));
+    for (format, file_password) in [("json", None), ("csv", None), ("encrypted", Some(MASTER))] {
+        assert_eq!(
+            v.export(format, WRONG, file_password, Some(&ids)).err(),
+            Some(Error::Auth)
+        );
+    }
+    let mut clear = Draft::default();
+    clear.clear.push("totp".into());
+    let mut remove = Draft::default();
+    remove.remove_backups.push(0);
+    for edit in [clear, remove] {
+        assert_eq!(v.save(edit, Some(id), None).err(), Some(Error::Auth));
+    }
+    assert_eq!(v.change_master(WRONG, MASTER), Err(Error::Auth));
+    assert_eq!(v.save(account(), Some(id), None).err(), Some(Error::Auth));
+    v.require_version(&version)
+}
+
+#[test]
 fn account_scoped_display_is_not_edit_or_export_permission() -> Result<()> {
     let dir = tempdir().unwrap();
     let mut v = Vault::open(&dir.path().join("show.db"))?;
     v.create(MASTER)?;
     let ids = v.import(ALL, None)?.state.layout.all_ids;
     let first = &ids[0];
+    expect_separate_authorization(&mut v, first)?;
     let grant = v.show(first, "password", MASTER)?;
     assert_eq!(grant.values.len(), 1);
     assert_eq!(
@@ -319,6 +398,7 @@ fn account_scoped_display_is_not_edit_or_export_permission() -> Result<()> {
             Err(Error::Expired)
         );
     }
+    expect_separate_authorization(&mut v, first)?;
     assert_eq!(v.show(first, "all", WRONG).err(), Some(Error::Auth));
     assert_eq!(
         v.visible_value(first, "password", &grant.token),
@@ -341,12 +421,7 @@ fn account_scoped_display_is_not_edit_or_export_permission() -> Result<()> {
         v.visible_value(&ids[1], "password", &grant.token),
         Err(Error::Expired)
     );
-    assert_eq!(v.remove(first, WRONG).err(), Some(Error::Auth));
-    assert_eq!(v.export("json", WRONG, None, None).err(), Some(Error::Auth));
-    assert_eq!(
-        v.save(account(), Some(first), None).err(),
-        Some(Error::Auth)
-    );
+    expect_separate_authorization(&mut v, first)?;
     v.save(account(), Some(first), Some(MASTER))?;
     assert_eq!(
         v.visible_value(first, "password", &grant.token),

@@ -3,7 +3,9 @@ import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import assert from 'node:assert/strict'
+import { testTotp } from './test-totp.mjs'
 import { testLanguages } from './test-languages.mjs'
+import { testAuthorization } from './test-authorization.mjs'
 
 const browser = await chromium.launch({
   headless: true,
@@ -117,7 +119,26 @@ try {
           case 'openWebsite':
             fixture.website = [r.id,r.position]
             return
+          case 'reviewTotp':
+            if (r.input === 'invalid') throw 'INVALID'
+            return r.input.startsWith('otpauth://')
+              ? {issuer:'Example',account:'alice',algorithm:'SHA256',digits:8,period:60,token:null}
+              : {issuer:'',account:'',algorithm:'SHA1',digits:6,period:30,token:null}
+          case 'scanTotp': {
+            if (r.version !== state.version) throw 'CONFLICT'
+            window.dispatchEvent(new Event('blur'))
+            if (fixture.scanMode === 'cancel') throw 'CANCELLED'
+            if (fixture.scanMode === 'invalid') throw 'INVALID'
+            const late = fixture.scanMode === 'delay'
+            if (late) await new Promise(resolve => { fixture.finishScan = resolve })
+            return {issuer:'Example',account:'alice',algorithm:'SHA256',digits:8,period:60,
+              token:late ? 'scan-late' : r.id ? 'scan-edit' : 'scan-new'}
+          }
+          case 'dismissTotp':
+            fixture.dismissed = r.token
+            return
           case 'save':
+            fixture.totpToken = r.totpToken
             fixture.savedVersion = r.version
             fixture.saved = r.draft
             return state
@@ -437,7 +458,9 @@ try {
   await page.waitForTimeout(150)
   await locked()
   console.log('PASS cancel, native lock and stale unlock denial')
+  await testTotp(page)
   await testLanguages(page)
+  await testAuthorization(page)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

@@ -5,6 +5,14 @@ export type Mode = 'manual' | 'nameAsc' | 'updatedDesc'
 export type View = 'all' | 'favorites'
 export type Format = 'encrypted' | 'json' | 'csv'
 export type Status = 'empty' | 'locked' | 'open'
+export interface TotpReview {
+  token: string | null
+  issuer: string
+  account: string
+  algorithm: string
+  digits: number
+  period: number
+}
 export interface LoginLink { provider: string; accountId: string | null }
 export interface Grant { token: string; expiresAt: number; values: [string,string][] }
 export interface Draft {
@@ -61,11 +69,16 @@ export function errorCode(error: unknown): ErrorCode {
   return error instanceof VaultError ? error.code : 'FAILED'
 }
 
+// A delayed picker or password check can reject after a new unlock.
+let sessionEpoch = 0
+
 async function call<T>(op:string, values:Record<string,unknown> = {}):Promise<T> {
+  if (op === 'lock' || op === 'unlock' || op === 'create') sessionEpoch++
+  const epoch = sessionEpoch
   try {
     return await invoke<T>('vault', { request: { op, ...values } })
   } catch (reason) {
-    if (reason === 'LOCKED') window.dispatchEvent(new Event('vault-locked'))
+    if (reason === 'LOCKED' && epoch === sessionEpoch) window.dispatchEvent(new Event('vault-locked'))
     if (typeof reason !== 'string') throw new VaultError('APP')
     throw new VaultError(Object.hasOwn(zhCN.errors, reason) ? reason as ErrorCode : 'LOCAL')
   }
@@ -78,7 +91,11 @@ export const api = {
   list: () => call<State>('list'),
   touch: () => call<void>('touch'),
   lock: () => call<void>('lock'),
-  save: (version:string, draft:Draft, id?:string, master?:string) => call<State>('save',{ version, draft, id, master }),
+  reviewTotp: (input:string, id?:string) => call<TotpReview>('reviewTotp', {input, id}),
+  scanTotp: (version:string, id?:string) => call<TotpReview>('scanTotp', {version, id}),
+  dismissTotp: (token:string) => call<void>('dismissTotp', {token}),
+  save: (version:string, draft:Draft, id?:string, master?:string, totpToken?:string) =>
+    call<State>('save',{ version, draft, id, master, totpToken }),
   remove: (version:string, id:string, master:string) => call<State>('remove',{ version, id, master }),
   favorite: (id:string, enabled:boolean) => call<State>('favorite',{ id, enabled }),
   order: (view:View, ids:string[]) => call<State>('order',{ view, ids }),

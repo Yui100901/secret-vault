@@ -109,6 +109,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   const [obscured, setObscured] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const picking = useRef(false)
+  const pickingQr = useRef(false)
   const flash = useRef<number | undefined>(undefined)
   const { busy, error, run } = useAction()
   const { layout } = state
@@ -137,34 +138,42 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   useEffect(() => {
     let live = true
     let last = Date.now()
-    let lastTouch = last
+    let lastMonotonic = performance.now()
+    let lastTouch = lastMonotonic
+    const idle = () => Date.now() - last >= IDLE_MS || performance.now() - lastMonotonic >= IDLE_MS
     function activity(event: Event) {
       if (!event.isTrusted || document.hidden || picking.current) return
-      const now = Date.now()
-      if (now - last >= IDLE_MS) { lock(); return }
-      last = now
-      if (now - lastTouch >= 30000) {
-        lastTouch = now
+      if (idle()) { lock(); return }
+      last = Date.now()
+      lastMonotonic = performance.now()
+      // Coalesce bursts within one expiry tick, never send timer-driven touches.
+      if (lastMonotonic - lastTouch >= 1000) {
+        lastTouch = lastMonotonic
         void api.touch().catch(() => { if (live) lock() })
       }
     }
+    function clearDrafts() {
+      // Only the native QR picker may cover an in-progress account editor.
+      // Hide the editor and preserve its unsaved fields until the picker returns.
+      if (!pickingQr.current) clearSensitiveInputs()
+    }
     function visibility() {
       if (document.hidden) {
-        clearSensitiveInputs()
+        clearDrafts()
         setObscured(true)
         if (!picking.current) lock()
       } else {
-        if (Date.now() - last >= IDLE_MS) lock()
-        setObscured(false)
+        if (idle()) lock()
+        if (!pickingQr.current) setObscured(false)
       }
     }
     const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
     for (const event of events) window.addEventListener(event, activity, { capture: true, passive: true })
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('vault-locked', lock)
-    window.addEventListener('blur', clearSensitiveInputs)
+    window.addEventListener('blur', clearDrafts)
     const timer = window.setInterval(() => {
-      if (Date.now() - last >= IDLE_MS) lock()
+      if (idle()) lock()
     }, 1000)
     return () => {
       live = false
@@ -172,7 +181,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
       for (const event of events) window.removeEventListener(event, activity, true)
       document.removeEventListener('visibilitychange', visibility)
       window.removeEventListener('vault-locked', lock)
-      window.removeEventListener('blur', clearSensitiveInputs)
+      window.removeEventListener('blur', clearDrafts)
     }
   }, [lock])
 
@@ -368,7 +377,17 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         if (!value && document.hidden) lock()
       }} />}
     {panel === 'master' && <ChangeMaster version={state.version} cancel={close} lock={lock} />}
-    {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs} accounts={state.entries} account={panel === 'edit' ? account : undefined} />}
+    {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs}
+      key={panel === 'edit' ? account?.id : 'new'} accounts={state.entries} account={panel === 'edit' ? account : undefined}
+      picking={open => {
+        if (open) {
+          document.querySelectorAll<HTMLInputElement>('dialog [name=master], dialog [name=previewMaster]')
+            .forEach(field => { field.value = '' })
+        }
+        picking.current = pickingQr.current = open
+        if (!open && document.hidden) lock()
+        else setObscured(open)
+      }} />}
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
     {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs} accounts={state.entries}
       exporting={panel !== 'import'} account={panel === 'exportOne' ? account : undefined}
