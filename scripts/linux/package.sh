@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
+set +x
 set -euo pipefail
+[[ $# -eq 0 || ( $# -eq 1 && ( $1 == --with-baseline || $1 == --release ) ) ]] || exit 2
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Linux && $(dpkg --print-architecture) == amd64 ]]
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
@@ -7,9 +9,24 @@ version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
 [[ $version == "$(awk -F'"' '/^version = / { print $2; exit }' src-tauri/Cargo.toml)" ]]
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}"
 export CARGO_TARGET_DIR="$(realpath -m "$CARGO_TARGET_DIR")"
+out="$PWD/artifacts/linux/$version"
+name="Secret-Vault-$version-linux-amd64.deb"
+
+# Sign the reviewed bytes, without running build hooks on the signing host.
+if [[ ${1:-} == --release ]]; then
+  dest="$PWD/artifacts/linux-release/$version"
+  [[ ! -e $dest && ! -L $dest ]] || { echo 'Refusing to overwrite a signed package.' >&2; exit 1; }
+  mkdir -p "$(dirname "$dest")"
+  work=$(mktemp -d "$PWD/artifacts/linux-release/.stage.XXXXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  cp "$out/$name" "$work/$name"
+  bash scripts/linux/manifest.sh sign "$work/$name"
+  mv -T "$work" "$dest"
+  exit 0
+fi
+unset SV_DEB_SIGNING_KEY
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-out="$PWD/artifacts/linux/$version"
 mkdir -p "$out"
 
 build() {
@@ -39,7 +56,6 @@ if [[ ${1:-} == --with-baseline ]]; then
   mkdir -p "$CARGO_TARGET_DIR/installer-test"
   build 0.0.0 "$CARGO_TARGET_DIR/installer-test/baseline.deb" --config '{"version":"0.0.0"}'
 fi
-name="Secret-Vault-$version-linux-amd64.deb"
 build "$version" "$out/$name"
 (cd "$out" && sha256sum "$name" | tee "$name.sha256")
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then

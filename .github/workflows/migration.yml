@@ -22,13 +22,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-        env:
-          SV_RELAY_OUT: ${{ github.workspace }}/linux.pvault
+      - name: Relay legacy v1 and linked v2 fixtures
+        run: |
+          SV_RELAY_OUT="linux-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_OUT="linux-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-linux
-          path: linux.pvault
+          path: 'linux-v?.pvault'
           retention-days: 1
           if-no-files-found: error
   return:
@@ -42,14 +43,14 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: synthetic-linux
-      - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-        env:
-          SV_RELAY_IN: ${{ github.workspace }}/linux.pvault
-          SV_RELAY_OUT: ${{ github.workspace }}/macos.pvault
+      - name: Relay legacy v1 and linked v2 fixtures
+        run: |
+          SV_RELAY_IN="linux-v1.pvault" SV_RELAY_OUT="macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_IN="linux-v2.pvault" SV_RELAY_OUT="macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
       - uses: actions/upload-artifact@v7
         with:
           name: synthetic-macos
-          path: macos.pvault
+          path: 'macos-v?.pvault'
           retention-days: 1
           if-no-files-found: error
   verify:
@@ -63,6 +64,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: synthetic-macos
-      - run: cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-        env:
-          SV_RELAY_IN: ${{ github.workspace }}/macos.pvault
+      - name: Relay legacy v1 and linked v2 fixtures
+        run: |
+          SV_RELAY_IN="macos-v1.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+          SV_RELAY_IN="macos-v2.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact

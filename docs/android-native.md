@@ -24,3 +24,9 @@
 - 在显示明文时切到其他应用、打开最近任务和锁屏。再分别在选文件时取消、锁屏、等待超过 90 秒。核对恢复时的锁定状态和原库内容。
 - 从浏览器 CSV 导入含引号、换行备注和前导零密码的样例，导出 JSON 后在测试空库导入。确认导出风险提示，核对敏感备注和密码。
 - 用不同的主密码在桌面与 Android 各建测试库，分别执行双向加密迁移。核对账号字段、收藏与顺序。尝试错误的文件密码和损坏的备份，确认原库不变。
+
+## 从 v0.2.0 等临时签名包迁入
+
+临时签名包与固定签名包无法保证直接覆盖升级。**卸载会删除应用私有密码本。** 先将所有账号导出为 `.pvault`，保存到应用目录外。在另一台设备的空测试库中导入并核对账号、密钥、关联、备用码和排序。确认可恢复后再卸载旧包，核验新 APK 的证书和摘要，安装并重新导入。保留已验证的备份直到核对完成。
+
+**Moving from a temporary test signature, including v0.2.0.** An APK signed with a different certificate may require a fresh install. **Uninstalling deletes the private vault.** Export all accounts to a `.pvault` file outside the app. Import it into an empty vault on another device and check the accounts, keys, links, backup codes and ordering. Only then uninstall the test build, verify the new APK's certificate and digest, install it and import the file again. Keep the verified copy until you have checked the result.

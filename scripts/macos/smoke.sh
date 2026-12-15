@@ -13,6 +13,14 @@ export SV_TEST_DATABASE="$data/vault.sqlite3"
   { echo "Refusing to touch an existing installation or database." >&2; exit 1; }
 package="$PWD/artifacts/macos/$version"
 name="Secret-Vault-$version-macos-arm64"
+source scripts/macos/signing.sh
+mode=test
+[[ $# -eq 0 || ( $# -eq 1 && $1 == --release ) ]] || exit 2
+if [[ ${1:-} == --release ]]; then
+  mode=release
+  package="$PWD/artifacts/macos-release/$version"
+  verify_release "$package" "$version"
+fi
 work=$(mktemp -d)
 mount="$work/image"
 mkdir -p "$mount" "$HOME/Applications"
@@ -21,17 +29,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-check_app() {
-  local bundle="$1" tag="$2" info="$1/Contents/Info.plist"
-  codesign --verify --strict --deep "$bundle"
-  codesign --display --verbose=2 "$bundle" 2>&1 | grep -F 'Signature=adhoc'
-  [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "$id" ]]
-  [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$tag" ]]
-  [[ "$(plutil -extract LSMinimumSystemVersion raw "$info")" == 12.0 ]]
-  [[ "$(lipo -archs "$bundle/Contents/MacOS/secret-vault")" == arm64 ]]
-  [[ -s "$bundle/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$info")" ]]
-  echo "PASS arm64 ad hoc app, icon, bundle ID and version $tag"
-}
 launch_and_quit() {
   open -n "$app"
   "$work/check-launch" "$app" "$id"
@@ -47,11 +44,11 @@ uname -m
 swiftc scripts/macos/check-launch.swift -o "$work/check-launch"
 (cd "$package" && shasum -a 256 -c "$name.sha256")
 ditto -x -k "$package/$name.app.zip" "$work/archive"
-check_app "$work/archive/Secret Vault.app" "$version"
+check_app "$work/archive/Secret Vault.app" "$version" "$mode"
 
 # Baseline built from the same source, with a lower version for upgrade testing.
 ditto "${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/installer-test/Secret Vault.app" "$app"
-check_app "$app" 0.0.0
+check_app "$app" 0.0.0 test
 launch_and_quit
 fixture create
 launch_and_quit
@@ -63,7 +60,7 @@ hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$package/$name.dmg"
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 ditto "$mount/Secret Vault.app" "$app"
 hdiutil detach "$mount"
-check_app "$app" "$version"
+check_app "$app" "$version" "$mode"
 cmp "$work/archive/Secret Vault.app/Contents/MacOS/secret-vault" "$app/Contents/MacOS/secret-vault"
 [[ "$(digest)" == "$before" ]]
 launch_and_quit

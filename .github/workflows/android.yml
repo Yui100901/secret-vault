@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'scripts/check-build.mjs'
       - '.github/workflows/android.yml'
       - 'scripts/android/**'
       - 'src-tauri/src/android.rs'
@@ -39,6 +40,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Check APK metadata and signing policy
+        run: node --test scripts/android/apk.test.mjs
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - name: Install Android targets
@@ -62,6 +65,9 @@ jobs:
         run: |
           pnpm run build:android ${{ matrix.target == 'x86_64' && '--emulator' || '' }}
           git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Verify package set and record build identity
+        if: matrix.target == 'aarch64'
+        run: node scripts/check-build.mjs android
       - name: Upload ARM64 test APK and SHA-256 only
         id: artifact
         if: matrix.target == 'aarch64'

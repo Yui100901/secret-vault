@@ -1,7 +1,12 @@
 #!/bin/bash
-# Local Apple Silicon test package only. No Developer ID or notary credentials.
+# Default builds remain ad hoc. Protected signing only accepts a reviewed archive.
+set +x
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+[[ $# -eq 0 || ( $# -eq 1 && ( $1 == --with-baseline || $1 == --release ) ) ]] || exit 2
+if [[ ${1:-} == --release ]]; then
+  exec bash scripts/macos/release.sh
+fi
 [[ "$(uname -s)/$(uname -m)" == Darwin/arm64 && "$(rustc -vV)" == *"host: aarch64-apple-darwin"* ]] ||
   { echo "Use an Apple Silicon Mac with native Rust." >&2; exit 1; }
 

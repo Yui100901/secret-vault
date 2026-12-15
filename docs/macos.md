@@ -42,7 +42,7 @@ pnpm install --frozen-lockfile
 pnpm run build:macos
 ```
 
-输出位于 `artifacts/macos/<版本>/`。构建脚本只制作 ad hoc 测试包，无需提供证书、签名私钥或 Apple 账号凭据。
+输出位于 `artifacts/macos/<版本>/`。默认构建制作 ad hoc 测试包，无需提供证书、签名私钥或 Apple 账号凭据。
 
 [打包工作流](../.github/workflows/macos.yml) 使用一次性 macOS 15 arm64 环境。它以同一份源码构建测试基线 0.0.0 和当前版本，校验签名、架构、应用标识、版本和图标，挂载 DMG 后将应用复制到用户的「应用程序」目录。测试使用 Launch Services 启动、正常退出、升级和再次启动，通过 Rust 测试程序在安装版实际使用的数据库中建库并复核虚构数据，最后移走应用并检查数据库摘要。此流程只允许在隔离的托管环境中运行。
 
@@ -52,3 +52,34 @@ pnpm run build:macos
 - 用系统文件对话框导入虚构 CSV，在两台设备间往返导入加密备份，核对账号字段、收藏和排序。
 - 验证错误口令不会显示或复制敏感内容。复制后用其他应用替换剪贴板内容，等待 30 秒，确认新内容仍在。
 - 在显示虚构密码时切换应用、关闭主窗口、锁屏或睡眠，并分别重开或唤醒。确认已显示的密码不会恢复，锁定后需重新输入主密码。
+
+## Developer ID 签名与公证
+
+稳定分发采用独立的签名步骤。公用测试工作流仅使用临时签名，使用测试包检查正式核验会拒绝临时身份，并模拟公证拒绝和提交失败。它不接触正式签名凭据。
+
+### 维护者操作
+
+1. 先在隔离构建环境测试应用，记录候选提交、文件树、构建链接和 APP.ZIP 的 SHA-256。在受保护的 Apple Silicon Mac 上核对同一提交，将已测试的 APP.ZIP 放在 `artifacts/macos/<版本>/`。签名过程直接使用这份归档。
+2. 在登录钥匙串中准备 Developer ID Application 签名身份，通过 `security find-identity -v -p codesigning` 找到对应证书的 40 位身份标识。用 `xcrun notarytool store-credentials` 交互配置公证凭据。脚本只接收公开身份标识和钥匙串配置名称。不得提交、打印或打包私钥、证书文件、Apple 账号口令或 API 密钥。
+3. 替换下方占位值，执行显式签名模式。工具会将签名后的应用归档和 DMG 分别提交给 Apple 公证服务。这一步需要联网。公证接受后把票据附到应用本身，再生成最终 APP.ZIP 和 DMG，最后为 DMG 签名、公证并附加票据。详见 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)。
+
+```sh
+export SV_MAC_TEAM_ID='<公开的 10 位 Team ID>'
+SV_MAC_IDENTITY='<钥匙串中的证书身份标识>' \
+SV_MAC_NOTARY_PROFILE='<钥匙串配置名称>' \
+SV_MAC_ZIP_SHA256='<已审核的测试归档摘要>' \
+bash scripts/macos/package.sh --release
+```
+
+发布前验证应用的 Apple Developer ID 身份、Team ID、代码标识、系统策略评估、公证票据、版本、架构与最终摘要。验证器分别从 DMG 和 APP.ZIP 取得应用，比较可执行文件及构建号。任何一项失败均停止打包。通过后只从 `artifacts/macos-release/<版本>/` 分发 DMG、APP.ZIP 和摘要，已有同版目录时停止。将公开身份、构建记录、最终摘要及复测结论回填 [#21](https://github.com/Yui100901/secret-vault/issues/21)。
+
+### 下载复核
+
+从可信发布记录核对 Team ID 和最终文件摘要。在另一个 Mac 上通过浏览器下载两个文件及同名 `.sha256` 清单，保留隔离标记。使用已复核的仓库副本及 Xcode 命令行工具，在仓库根目录运行下列命令。此流程不会启动应用或改动已有密码本。
+
+```sh
+SV_MAC_TEAM_ID='<可信的 Team ID>' \
+bash scripts/macos/verify-release.sh "$HOME/Downloads" '<版本>'
+```
+
+隔离的托管安装任务在准备好 0.0.0 临时签名基线及正式包后，可设置 `SV_MAC_TEAM_ID` 并运行 `bash scripts/macos/smoke.sh --release`，分别验证测试基线和正式安装身份。最后仍须在 Apple Silicon 真机上通过 Finder 安装并首次打开应用，记录 Gatekeeper 提示和系统版本，按 [#5](https://github.com/Yui100901/secret-vault/issues/5) 完成升级、恢复与跨端实测。请勿删除隔离标记或绕过系统策略。

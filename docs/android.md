@@ -29,3 +29,5 @@ pnpm run build:android
 - 只准备工程可运行 `pnpm run prepare:android`。开发版应用 ID 带 `.debug` 后缀，调试清单允许访问本地开发服务器。
 - 本地构建模拟器包可先执行 `rustup target add x86_64-linux-android`，再执行 `pnpm run build:android --emulator`。
 - 工作流分别构建两个 ABI。模拟器任务在 Android 15 的全新设备上开启飞行模式，安装 x86_64 APK，通过系统界面测试建库、切后台锁定、强停重启和解锁。再通过系统文档选择器完成 Linux → Android → Linux 加密迁移，比较账号字段、收藏和排序，验证明文 JSON 导出风险提示与空库恢复，核对动态码、普通密钥、TOTP 原始密钥与备用码的验证流程，并导入浏览器 CSV 验证收藏、错误口令、重新验证与密码前导零。明文样例仅留在一次性模拟器内，测试结束后清理。模拟器结果不能代替 ARM64 真机、厂商文件提供程序和锁屏行为验证。
+
+固定签名候选版本的构建、升级及验签见[Windows 与 Android 候选包签名](signing-windows-android.md)。

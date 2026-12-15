@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'scripts/check-build.mjs'
       - '.github/workflows/windows-installer.yml'
       - 'scripts/windows/**'
       - 'src-tauri/**'
@@ -31,6 +32,9 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Check test and stable signature policies
+        shell: pwsh
+        run: ./scripts/windows/test-signature.ps1
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - name: Restore build dependencies
@@ -62,6 +66,8 @@ jobs:
         env:
           SV_TEST_RUNNER: ${{ runner.environment }}
         run: ./scripts/windows/test-user.ps1
+      - name: Verify package set and record build identity
+        run: node scripts/check-build.mjs windows
       - name: Upload verified installer and SHA-256 only
         id: artifact
         uses: actions/upload-artifact@v7
