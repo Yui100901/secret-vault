@@ -1,5 +1,7 @@
 # Only run on a fresh, disposable GitHub-hosted Windows runner. Never touch a personal vault.
+param([switch]$Stable)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/signature.ps1"
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:SV_TEST_RUNNER -ne 'github-hosted') {
     throw 'Installer smoke tests require a disposable GitHub-hosted Windows runner.'
@@ -27,7 +29,8 @@ Write-Host 'PASS Fresh Windows profile without administrator rights'
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
 $version = $config.version
-$setup = (Resolve-Path "artifacts/windows/$version/Secret-Vault-$version-windows-x64-setup.exe").Path
+$channel = if ($Stable) { 'artifacts/stable' } else { 'artifacts' }
+$setup = (Resolve-Path "$channel/windows/$version/Secret-Vault-$version-windows-x64-setup.exe").Path
 $baseline = (Resolve-Path 'src-tauri/target/installer-test/baseline.exe').Path
 $folder = Join-Path $env:LOCALAPPDATA 'Secret Vault'
 $exe = Join-Path $folder 'secret-vault.exe'
@@ -88,7 +91,8 @@ function Test-InstalledApp([string]$Phase) {
 
 $hashLine = (Get-Content -LiteralPath "$setup.sha256" -Raw).TrimEnd()
 Assert-Check ($hashLine -ceq "$(Get-Digest $setup)  $(Split-Path $setup -Leaf)") 'Installer SHA-256 and filename'
-Assert-Check ((Get-AuthenticodeSignature -LiteralPath $setup).Status -eq 'NotSigned') 'Package is explicitly unsigned'
+Assert-Publisher (Get-AuthenticodeSignature -LiteralPath $setup) -Stable:$Stable
+Write-Host "PASS Installer signature policy (stable = $Stable)"
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("vault-" + [guid]::NewGuid()))).FullName
 
 Install-Package $baseline '0.0.0'

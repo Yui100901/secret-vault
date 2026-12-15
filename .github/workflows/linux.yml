@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'scripts/check-build.mjs'
       - '.github/workflows/linux.yml'
       - 'scripts/linux/**'
       - 'src-tauri/**'
@@ -30,6 +31,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Verify Linux signing with disposable keys and a synthetic package
+        run: bash scripts/linux/test-manifest.sh
       - name: Install Tauri and desktop test dependencies
         run: |
           sudo apt-get update
@@ -74,6 +77,8 @@ jobs:
         env:
           SV_TEST_RUNNER: ${{ runner.environment }}
         run: bash scripts/linux/smoke.sh
+      - name: Verify package set and record build identity
+        run: node scripts/check-build.mjs linux
       - uses: actions/upload-artifact@v7
         with:
           name: Secret-Vault-${{ steps.build.outputs.version }}-linux-amd64

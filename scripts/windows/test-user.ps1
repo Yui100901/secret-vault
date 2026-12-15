@@ -1,4 +1,5 @@
 # Disposable CI account only. Test installation and all UI operations without admin rights.
+param([switch]$Stable)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:SV_TEST_RUNNER -ne 'github-hosted') {
     throw 'This check requires a disposable GitHub-hosted Windows runner.'
@@ -15,8 +16,9 @@ try {
     if ($user.SID -notin (Get-LocalGroupMember -Group $users).SID) {
         Add-LocalGroupMember -Group $users -Member $user
     }
+    $mode = if ($Stable) { " -Stable" } else { "" }
     $test = Start-Process -FilePath "$PSHOME\pwsh.exe" -Credential $credential -LoadUserProfile `
-        -WorkingDirectory (Get-Location).Path -ArgumentList "-NoProfile -NonInteractive -File `"$PSScriptRoot\smoke.ps1`"" `
+        -WorkingDirectory (Get-Location).Path -ArgumentList "-NoProfile -NonInteractive -File `"$PSScriptRoot\smoke.ps1`"$mode" `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
     Get-Content -LiteralPath $stdout, $stderr
     if ($test.ExitCode -ne 0) { throw "Windows installer checks failed with exit code $($test.ExitCode)" }

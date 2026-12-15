@@ -9,8 +9,15 @@ if dpkg-query -W secret-vault >/dev/null 2>&1; then
 fi
 version=$(node -p 'require("./src-tauri/tauri.conf.json").version')
 dir="$PWD/artifacts/linux/$version"
-setup="$dir/Secret-Vault-$version-linux-amd64.deb"
-(cd "$dir" && sha256sum --check ./*.sha256)
+name="Secret-Vault-$version-linux-amd64.deb"
+[[ $# -eq 0 || ( $# -eq 1 && $1 == --release ) ]] || exit 2
+if [[ ${1:-} == --release ]]; then
+  dir="$PWD/artifacts/linux-release/$version"
+  bash scripts/linux/manifest.sh verify "$dir/$name"
+else
+  (cd "$dir" && sha256sum --check "$name.sha256")
+fi
+setup="$dir/$name"
 base=$(mktemp -d /tmp/sv-check.XXXXXXXX)
 trap 'sudo rm -rf "$base"' EXIT
 chmod 755 "$base"

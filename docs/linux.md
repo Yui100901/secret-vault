@@ -43,3 +43,36 @@ pnpm run build:linux
 - 干净的 Ubuntu 24.04 容器验证安装、运行库解析、文件完整性与卸载。容器不承担图形界面测试。
 - Ubuntu 24.04 托管机通过 Xvfb 启动已安装的菜单入口，用两个不同 UID 检查数据隔离。测试库使用仓库中的虚构记录。升级后在 Weston 无头 Wayland 会话启动程序，核对原主密码、账号、收藏顺序、敏感字段重验与 TOTP，并比较升级前后和卸载前后的数据库摘要。
 - 跨平台流程以同一套虚构数据在 Linux 和 macOS 间往返传递加密备份。安装版界面任务在独立的 Xvfb/Openbox 与无头 Sway 会话中，通过 WebKitWebDriver 测试建库、TOTP 复制、重验、原生文件选择器、失焦隐藏、导出权限和锁定时保留外部剪贴板内容。X11 通过键盘操作原生文件选择器。Wayland 通过仅供测试的 GTK 模块选择指定样例并确认，文件仍由已安装的应用读写，模块不随 DEB 分发。该测试不覆盖 Wayland 的键盘输入。虚拟显示无法覆盖所有 GNOME、KDE、显卡和输入法环境。
+
+## 稳定分发的签名清单
+
+上述测试包仍提供未签名摘要。稳定版另附同名的 `.deb.sha256` 清单和 `.deb.sha256.sig` 二进制 Ed25519 签名。签名覆盖单行清单中的完整 DEB 文件名及 SHA-256。即使 Release 另有跨端 `SHA256SUMS`，也要保留这两个文件。
+
+### 用户验证
+
+在首次正式分发前，维护者需在 [#22](https://github.com/Yui100901/secret-vault/issues/22) 登记公钥版本、有效范围、可信获取地址和指纹，在经复核的发布说明中提供同一公钥的链接。请先通过已有可信副本或独立渠道确认指纹。指纹使用 Ed25519 公钥的 DER SubjectPublicKeyInfo 计算 SHA-256，共 64 位小写十六进制字符。与安装包一起下载的未知公钥不能单独证明身份。尚无可信指纹时，保留待验状态。
+
+在干净的 Ubuntu 24.04 中将 DEB、清单和签名放入同一目录。使用可信仓库副本中的验证脚本和系统 OpenSSL 3，替换下列占位值。只有公钥、签名、文件名、包摘要、包名、版本和架构全部通过后才继续安装。
+
+```sh
+export SV_DEB_PUBLIC_KEY="$HOME/.config/secret-vault/publisher.pub"
+export SV_DEB_KEY_SHA256='<经独立核对的公钥指纹>'
+deb="$HOME/Downloads/Secret-Vault-<版本>-linux-amd64.deb"
+bash scripts/linux/manifest.sh verify "$deb" && sudo apt install "$deb"
+```
+
+### 维护者签名
+
+1. 在不接触签名密钥的环境运行 `pnpm run build:linux` 并完成测试。记录提交、文件树、构建链接、文件名和审核通过的 DEB 摘要。
+2. 在受保护主机使用已复核的同一提交，将原包放入 `artifacts/linux/<版本>/`。核对公钥并设置前述两个环境变量。使用库外、仅密钥所有者可读的 Ed25519 私钥文件，权限为 0400 或 0600。正式私钥应加密，口令仅在 OpenSSL 交互提示中提供。不得把私钥或口令写入仓库、环境日志或构建附件。
+3. 执行下列命令。签名模式直接核对已测文件并签署清单，成功后才生成 `artifacts/linux-release/<版本>/`。签名身份不匹配或已有同版本签名目录都会中止。再次独立验签后只分发三个文件，登记最终摘要与公钥指纹。
+
+```sh
+SV_DEB_SIGNING_KEY='/受保护目录/ed25519.key' \
+SV_DEB_SHA256='<已审核的 DEB 摘要>' \
+bash scripts/linux/package.sh --release
+```
+
+私钥应有独立加密备份，离线保存并定期做恢复演练。常规轮换时用旧密钥签署新指纹及生效版本，保留旧公钥用于历史包核验。怀疑密钥泄露时立即暂停分发，公开受影响版本，通过独立渠道确认替代公钥并用新版本重新签发。
+
+`bash scripts/linux/test-manifest.sh` 仅使用临时密钥和空测试包，覆盖错误身份、缺失文件、篡改、错误文件名和重复分发等情况。隔离的托管安装测试可用 `bash scripts/linux/smoke.sh --release` 对签名目录先验签再安装，需预备测试基线和验证公钥。真实签名、干净系统安装、X11 和 Wayland 结果分别回填 [#22](https://github.com/Yui100901/secret-vault/issues/22) 与 [#56](https://github.com/Yui100901/secret-vault/issues/56)。

@@ -5,6 +5,11 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, rmSync } from 'no
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+if (process.argv.slice(2).some(arg => !['--with-baseline'].includes(arg)) ||
+    process.env.SV_SIGNING_APPROVED || process.env.SV_ANDROID_STORE_PASSWORD || process.env.SV_ANDROID_KEY_PASSWORD) {
+  throw new Error('Use the separate release signer. Never provide signing credentials to a build.')
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const read = path => readFileSync(join(root, path), 'utf8')
 const config = JSON.parse(read('src-tauri/tauri.conf.json'))

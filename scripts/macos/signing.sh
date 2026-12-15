@@ -1,0 +1,79 @@
+# Sourced by package.sh, smoke.sh and the standalone release verifier.
+# All callers enable errexit and pipefail. A failed check must stop distribution.
+
+require_team() {
+  [[ ${SV_MAC_TEAM_ID:-} =~ ^[A-Z0-9]{10}$ ]] ||
+    { echo 'Set the independently verified Developer ID team.' >&2; return 1; }
+}
+
+check_developer_id() {
+  local file=$1 identifier=$2
+  require_team
+  # Require the Apple Developer ID Application certificate extension, our
+  # team and the expected code identifier, not just any valid signature.
+  codesign --verify --strict -R="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$SV_MAC_TEAM_ID\" and identifier \"$identifier\"" "$file"
+}
+
+check_app() {
+  local bundle="$1" tag="$2" mode="$3" info="$1/Contents/Info.plist"
+  local identifier=com.yui100901.secretvault
+  codesign --verify --strict --deep "$bundle"
+  [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "$identifier" ]]
+  [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$tag" ]]
+  [[ "$(plutil -extract LSMinimumSystemVersion raw "$info")" == 12.0 ]]
+  [[ "$(lipo -archs "$bundle/Contents/MacOS/secret-vault")" == arm64 ]]
+  [[ -s "$bundle/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$info")" ]]
+  case $mode in
+    test) codesign --display --verbose=2 "$bundle" 2>&1 | grep -F 'Signature=adhoc' ;;
+    release)
+      check_developer_id "$bundle" "$identifier"
+      xcrun stapler validate "$bundle"
+      spctl --assess --type execute --verbose=2 "$bundle"
+      ;;
+    *) return 2 ;;
+  esac
+  echo "PASS arm64 $mode app, icon, bundle ID and version $tag"
+}
+
+notarize() {
+  local submission=$1 target=$2 result=$3
+  # The profile references credentials provisioned in the signing host's
+  # Keychain. Never take Apple ID passwords or API key contents as arguments.
+  xcrun notarytool submit "$submission" --keychain-profile "$SV_MAC_NOTARY_PROFILE" \
+    --wait --output-format json > "$result" || return 1
+  [[ $(plutil -extract status raw "$result") == Accepted ]] ||
+    { echo 'Apple did not accept the submission.' >&2; return 1; }
+  xcrun stapler staple "$target"
+  xcrun stapler validate "$target"
+}
+
+verify_release() (
+  local dir=$1 tag=$2 name="Secret-Vault-$2-macos-arm64" tmp mounted=no
+  require_team
+  [[ $tag =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+  tmp=$(mktemp -d)
+  trap 'if [[ $mounted == yes ]]; then hdiutil detach "$tmp/image" || exit 1; fi; rm -rf "$tmp"' EXIT
+  cd "$dir"
+  shasum -a 256 "$name.dmg" "$name.app.zip" > "$tmp/digests"
+  cmp "$tmp/digests" "$name.sha256"
+  check_developer_id "$name.dmg" com.yui100901.secretvault.dmg
+  xcrun stapler validate "$name.dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$name.dmg"
+  hdiutil verify "$name.dmg"
+  mkdir "$tmp/image"
+  hdiutil attach -nobrowse -readonly -mountpoint "$tmp/image" "$name.dmg"
+  mounted=yes
+  [[ $(readlink "$tmp/image/Applications") == /Applications ]]
+  ditto "$tmp/image/Secret Vault.app" "$tmp/Secret Vault.app"
+  hdiutil detach "$tmp/image"
+  mounted=no
+  ditto -x -k "$name.app.zip" "$tmp/archive"
+  local app="$tmp/Secret Vault.app" archive="$tmp/archive/Secret Vault.app" build
+  check_app "$app" "$tag" release
+  check_app "$archive" "$tag" release
+  cmp "$app/Contents/MacOS/secret-vault" "$archive/Contents/MacOS/secret-vault"
+  build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+  [[ -n $build && $build == "$(plutil -extract CFBundleVersion raw "$archive/Contents/Info.plist")" ]]
+  echo "PASS Developer ID $SV_MAC_TEAM_ID, notarized DMG and APP.ZIP, build $build"
+  cat "$tmp/digests"
+)

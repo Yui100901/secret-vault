@@ -1,0 +1,112 @@
+// Manual post-build signing only. No Gradle, npm or project build runs with credentials.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
+  rmSync, statSync, writeFileSync,
+} from 'node:fs'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
+
+const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+const read = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
+const { identifier, version } = read('src-tauri/tauri.conf.json')
+const { minSdkVersion } = read('src-tauri/tauri.android.conf.json').bundle.android
+const abi = 'arm64-v8a'
+const env = process.env
+const tools = join(env.ANDROID_HOME || '', 'build-tools', '36.0.0')
+const suffix = process.platform === 'win32' ? '.exe' : ''
+const java = name => join(env.JAVA_HOME, 'bin', name + suffix)
+const sdk = name => join(tools, name + suffix)
+const signer = ['-jar', join(tools, 'lib/apksigner.jar')]
+const previous = env.SV_ANDROID_PREVIOUS_VERSION_CODE
+const fingerprint = env.SV_ANDROID_CERT_SHA256?.toLowerCase()
+const credentials = {
+  SV_ANDROID_STORE_PASSWORD: env.SV_ANDROID_STORE_PASSWORD,
+  SV_ANDROID_KEY_PASSWORD: env.SV_ANDROID_KEY_PASSWORD,
+}
+delete env.SV_ANDROID_STORE_PASSWORD
+delete env.SV_ANDROID_KEY_PASSWORD
+
+function run(bin, args, passwords = {}) {
+  const result = spawnSync(bin, args, { env: { ...env, ...passwords } })
+  // Never echo child process errors, keystore paths, aliases or password values.
+  if (result.status !== 0) throw new Error('Signing tool or package verification failed')
+  return result.stdout
+}
+
+function inspect(apk) {
+  run(sdk('zipalign'), ['-c', '-P', '16', '4', apk])
+  const info = run(sdk('aapt'), ['dump', 'badging', apk]).toString()
+  const manifest = run(sdk('aapt'), ['dump', 'xmltree', apk, 'AndroidManifest.xml']).toString()
+  const code = checkApk(info, manifest, { identifier, version, minSdkVersion, abi })
+  checkUpgrade(code, previous)
+  return code
+}
+
+function verify(apk) {
+  const signature = run(java('java'), [...signer, 'verify', '--verbose', '--print-certs', apk])
+  checkSigner(signature.toString(), fingerprint)
+  const code = inspect(apk)
+  const hash = digest(readFileSync(apk))
+  console.log(identifier, version, 'versionCode', code, 'certificate SHA-256', fingerprint, 'APK SHA-256', hash)
+  return hash
+}
+
+function sign(input) {
+  checkRunner(env)
+  if (!input.endsWith('-release-unsigned.apk') || !isAbsolute(env.SV_ANDROID_KEYSTORE || '') ||
+      !env.SV_ANDROID_ALIAS || !credentials.SV_ANDROID_STORE_PASSWORD || !credentials.SV_ANDROID_KEY_PASSWORD ||
+      !/^[a-f\d]{64}$/i.test(env.SV_UNSIGNED_SHA256)) {
+    throw new Error('Missing unsigned input or signing settings')
+  }
+  const keystore = realpathSync(env.SV_ANDROID_KEYSTORE)
+  const location = relative(root, keystore)
+  if ((!isAbsolute(location) && !location.startsWith('..' + sep)) || !statSync(keystore).isFile()) {
+    throw new Error('Provide a private keystore outside the checkout')
+  }
+  const folder = join(root, 'artifacts/stable/android')
+  const destination = join(folder, version)
+  if (existsSync(destination)) throw new Error('Stable output already exists')
+  mkdirSync(folder, { recursive: true })
+  const stage = mkdtempSync(join(folder, '.sign-'))
+  try {
+    const unsigned = join(stage, 'unsigned.apk')
+    copyFileSync(input, unsigned)
+    if (digest(readFileSync(unsigned)) !== env.SV_UNSIGNED_SHA256.toLowerCase()) {
+      throw new Error('APK differs from the approved unsigned build')
+    }
+    inspect(unsigned)
+    const cert = run(java('keytool'), ['-exportcert', '-keystore', keystore,
+      '-alias', env.SV_ANDROID_ALIAS, '-storepass:env', 'SV_ANDROID_STORE_PASSWORD'],
+    { SV_ANDROID_STORE_PASSWORD: credentials.SV_ANDROID_STORE_PASSWORD })
+    if (digest(cert) !== fingerprint) throw new Error('Unexpected keystore identity')
+    const name = `Secret-Vault-${version}-android-${abi}.apk`
+    const apk = join(stage, name)
+    run(java('java'), [...signer, 'sign', '--ks', keystore, '--ks-key-alias', env.SV_ANDROID_ALIAS,
+      '--ks-pass', 'env:SV_ANDROID_STORE_PASSWORD', '--key-pass', 'env:SV_ANDROID_KEY_PASSWORD',
+      '--v4-signing-enabled', 'false', '--out', apk, unsigned], credentials)
+    rmSync(unsigned)
+    const hash = verify(apk)
+    writeFileSync(apk + '.sha256', hash + '  ' + name + '\n', 'ascii')
+    renameSync(stage, destination)
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+}
+
+try {
+  if (!isAbsolute(env.ANDROID_HOME || '') || !isAbsolute(env.JAVA_HOME || '') ||
+      !/^[a-f\d]{64}$/.test(fingerprint) || identifier !== 'com.yui100901.secretvault' ||
+      version !== read('package.json').version) {
+    throw new Error('Invalid tool or release settings')
+  }
+  if (process.argv.length === 4 && process.argv[2] === '--verify') verify(process.argv[3])
+  else if (process.argv.length === 3) sign(process.argv[2])
+  else throw new Error('Expected [--verify] APK')
+} catch (error) {
+  console.error(error.code ? 'Cannot access signing inputs or output' : error.message)
+  process.exitCode = 1
+}

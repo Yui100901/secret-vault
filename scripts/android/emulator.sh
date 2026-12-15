@@ -29,7 +29,7 @@ adb shell cmd connectivity airplane-mode enable
 adb install "$1"
 # Only synthetic fixtures cross platform boundaries. Never read a host vault.
 relay=$(mktemp -d "$RUNNER_TEMP/relay-XXXXXXXX")
-SV_RELAY_OUT="$relay/DesktopVault.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
+SV_RELAY_OUT="$relay/DesktopVault.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
 adb push "$relay/DesktopVault.pvault" /sdcard/Download/
 adb push crates/vault-core/tests/fixtures/csv/01-chromium.csv /sdcard/Download/BrowserAccounts.csv
 for file in DesktopVault.pvault BrowserAccounts.csv; do
@@ -37,5 +37,5 @@ for file in DesktopVault.pvault BrowserAccounts.csv; do
 done
 python3 -u scripts/android/smoke.py
 adb pull /sdcard/Download/secret-vault.pvault "$relay/AndroidVault.pvault"
-SV_RELAY_IN="$relay/AndroidVault.pvault" cargo test --locked -p vault-core --test platform encrypted_relay -- --exact
-echo "PASS Linux to Android to Linux field and sort verification"
+SV_RELAY_IN="$relay/AndroidVault.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
+echo "PASS Linux to Android to Linux v2 fields, linked accounts and layout"

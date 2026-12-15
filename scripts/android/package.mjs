@@ -7,6 +7,12 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkApk } from './apk.mjs'
+
+if (process.argv.slice(2).some(arg => !['--prepare', '--emulator'].includes(arg)) ||
+    process.env.SV_SIGNING_APPROVED || process.env.SV_ANDROID_STORE_PASSWORD || process.env.SV_ANDROID_KEY_PASSWORD) {
+  throw new Error('Use the separate release signer. Never provide signing credentials to a build.')
+}
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 process.chdir(root)
@@ -87,18 +93,17 @@ function build() {
   run('keytool', ['-genkeypair', '-keystore', key, '-storetype', 'PKCS12', '-alias', 'test',
     '-storepass:env', 'SV_TEST_PASS', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '365',
     '-dname', 'CN=Secret Vault temporary test build'], env)
-  run('java', [...signer, 'sign', '--ks', key, '--ks-pass', 'env:SV_TEST_PASS', '--out', apk, unsigned], env)
+  // Distribute a self-contained APK. No incremental-install .idsig sidecar.
+  run('java', [...signer, 'sign', '--ks', key, '--ks-pass', 'env:SV_TEST_PASS',
+    '--v4-signing-enabled', 'false', '--out', apk, unsigned], env)
   run('java', [...signer, 'verify', '--verbose', '--print-certs', apk])
   run(exe('zipalign'), ['-c', '-P', '16', '4', apk])
   const dump = (...args) => execFileSync(exe('aapt'), ['dump', ...args], { encoding: 'utf8' })
   const info = dump('badging', apk)
   const manifest = dump('xmltree', apk, 'AndroidManifest.xml')
-  if (!info.includes(`package: name='${identifier}'`) || !info.includes(`versionName='${version}'`) ||
-      !info.includes(`sdkVersion:'${minSdkVersion}'`) || !info.includes(`native-code: '${abi}'`) ||
-      info.includes('application-debuggable') || !/android:allowBackup[^\n]*0x0\s*$/m.test(manifest) ||
-      /android\.permission\.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE)/.test(manifest)) {
-    throw new Error('Unexpected APK metadata, backup policy or permissions')
-  }
+  const code = checkApk(info, manifest, { identifier, version, minSdkVersion, abi })
+  console.log('Unsigned APK for separate review', unsigned, 'versionCode', code, 'SHA-256',
+    createHash('sha256').update(readFileSync(unsigned)).digest('hex'))
   const hash = createHash('sha256').update(readFileSync(apk)).digest('hex')
   writeFileSync(apk + '.sha256', hash + '  ' + name + '\n', 'ascii')
   console.log('Verified test APK', name, 'SHA-256', hash)
