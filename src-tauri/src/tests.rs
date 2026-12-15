@@ -76,6 +76,48 @@ fn system_file_limits_and_no_overwrite() {
     assert_eq!(std::fs::metadata(interrupted).unwrap().len(), 0);
 }
 
+#[cfg(not(target_os = "android"))]
+#[test]
+fn selected_plaintext_only_reaches_the_confirmed_destination() -> Result<()> {
+    const MASTER: &str = "fictional export master";
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = Vault::open(Path::new(":memory:"))?;
+    v.create(MASTER)?;
+    let data = include_bytes!("../../crates/vault-core/tests/fixtures/transfer/all.json");
+    let state = v.import(data, None)?.state;
+    let ids = &state.layout.all_ids[..1];
+    for format in ["csv", "json"] {
+        let bytes = v.export(format, MASTER, None, Some(ids))?;
+        let contains = |s: &str| bytes.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(contains("DEMO,") && !contains("SAMPLE-TWO"));
+        assert_eq!(contains("DEMO_KEY_NOT_REAL"), format == "json");
+        let path = dir.path().join(format!("selected.{format}"));
+        assert_eq!(
+            write_new(&path, &bytes, || Err(Error::Cancelled)),
+            Err(Error::Cancelled)
+        );
+        assert!(!path.exists());
+        let failed = dir.path().join(format!("failed.{format}"));
+        let writes = std::cell::Cell::new(0);
+        let result = write_new(&failed, &bytes, || {
+            writes.set(writes.get() + 1);
+            // Fail at the final check, after syncing the entire plaintext.
+            if writes.get() == 3 {
+                Err(Error::Locked)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Err(Error::Locked));
+        assert_eq!(failed.metadata().unwrap().len(), 0);
+        write_new(&path, &bytes, || Ok(()))?;
+        assert!(fs::read(path).unwrap() == *bytes);
+    }
+    // Two explicitly selected files and two empty interrupted destinations.
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+    Ok(())
+}
+
 fn test_bridge(path: &Path) -> Bridge {
     Bridge {
         session: Mutex::new(Session {

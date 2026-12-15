@@ -27,6 +27,12 @@ pub(crate) fn validate_layout(layout: &Layout, entries: &[Entry]) -> Result<()> 
         || ids != all
         || favorites.len() != layout.favorite_ids.len()
         || !favorites.is_subset(&ids)
+        // A deliberately omitted provider is encoded as null. A non-null ID
+        // must resolve inside this file before the user makes conflict choices.
+        || entries.iter()
+            .flat_map(|entry| &entry.login_links)
+            .filter_map(|link| link.account_id.as_ref())
+            .any(|target| !ids.contains(target))
     {
         return Err(Error::Invalid);
     }

@@ -125,6 +125,15 @@ impl Store {
     }
 
     pub(crate) fn commit(&mut self, old: Option<&Snapshot>, new: &Snapshot) -> Result<()> {
+        self.commit_checked(old, new, || Ok(()))
+    }
+
+    pub(crate) fn commit_checked(
+        &mut self,
+        old: Option<&Snapshot>,
+        new: &Snapshot,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -132,10 +141,14 @@ impl Store {
         if read_snapshot(&tx)?.as_ref() != old {
             return Err(Error::Conflict);
         }
+        check()?;
         match old {
             None => initialize(&tx, new)?,
             Some(previous) => update(&tx, previous, new)?,
         }
+        // A lock can arrive while waiting for the writer or writing multiple rows.
+        // Let the transaction roll back if authorization lapsed in either interval.
+        check()?;
         tx.commit()?;
         Ok(())
     }
@@ -377,6 +390,40 @@ mod tests {
         assert_eq!(store.commit(Some(&batch), &deleted), Err(Error::Conflict));
         store.commit(Some(&edited), &deleted)?;
         assert!(store.load()?.as_ref() == Some(&deleted));
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_full_rolls_back_import_and_replacement() -> Result<()> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("limited.sqlite");
+        let mut old = empty();
+        old.entries.insert([1; 16], row(1, 6));
+        let mut batch = old.clone();
+        batch.layout = row(2, 7);
+        batch.entries.insert([2; 16], row(1, 8));
+        batch.entries.insert(
+            [3; 16],
+            Row {
+                revision: 1,
+                data: vec![9; 256 * 1024],
+            },
+        );
+        let mut store = Store::open(&path)?;
+        store.commit(None, &old)?;
+        // Force real SQLITE_FULL without affecting other tests or filling a disk.
+        store.db.execute_batch("PRAGMA max_page_count=12;")?;
+        assert_eq!(store.commit(Some(&old), &batch), Err(Error::Storage));
+        assert!(store.load()?.as_ref() == Some(&old));
+        assert_eq!(
+            store.replace(Some(&old), &batch, || Ok(())),
+            Err(Error::Storage)
+        );
+        drop(store);
+        let mut reopened = Store::open(&path)?;
+        assert!(reopened.load()?.as_ref() == Some(&old));
+        reopened.commit(Some(&old), &batch)?;
+        assert!(reopened.load()?.as_ref() == Some(&batch));
         Ok(())
     }
 

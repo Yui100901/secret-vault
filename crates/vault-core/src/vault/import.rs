@@ -49,7 +49,6 @@ pub(super) struct Pending {
 }
 
 fn decode(bytes: &[u8], password: Option<&str>) -> Result<Zeroizing<Vec<u8>>> {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     if bytes.starts_with(b"PVLTSNP") {
         return Err(Error::UseRestore);
     }
@@ -63,7 +62,8 @@ fn decode(bytes: &[u8], password: Option<&str>) -> Result<Zeroizing<Vec<u8>>> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES || password.is_some_and(|p| !p.is_empty()) {
         return Err(Error::Invalid);
     }
-    Ok(Zeroizing::new(bytes.to_vec()))
+    let plain = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    Ok(Zeroizing::new(plain.to_vec()))
 }
 
 enum Input {
@@ -72,7 +72,17 @@ enum Input {
 }
 
 fn parse(bytes: &[u8], mapping: Option<&[String]>) -> Result<Input> {
-    if bytes.trim_ascii_start().starts_with(b"{") {
+    let first = bytes.trim_ascii_start();
+    // JSON arrays and truncated/unknown binary envelopes must not fall through
+    // to column mapping. A valid transfer always starts with a JSON object.
+    if first
+        .strip_prefix(b"[")
+        .is_some_and(|rest| rest.trim_ascii_start().starts_with(b"{"))
+        || first.starts_with(b"PVLT")
+    {
+        return Err(Error::Invalid);
+    }
+    if first.starts_with(b"{") {
         let doc = transfer::parse_json(bytes)?;
         return Ok(Input::Rows(
             doc.entries.into_iter().map(Some).collect(),
@@ -247,16 +257,23 @@ impl Vault {
                 }
                 fingerprints.insert(digest, row);
             }
-            if let Some(existing) = known.iter().find(|e| transfer::conflicts(e, &entry)) {
+            // A restored copy may have the same login as its original. Report
+            // the exact ID first, regardless of the destination's display order.
+            let existing =
+                if !entry.id.is_empty() && s.snapshot.entries.contains_key(&key(&entry.id)?) {
+                    Some(("sameId", entry.id.clone()))
+                } else {
+                    known
+                        .iter()
+                        .find(|e| transfer::conflicts(e, &entry))
+                        .map(|e| ("conflict", e.id.clone()))
+                };
+            if let Some((reason, target)) = existing {
                 conflict = true;
                 issues.push(Problem {
                     row,
-                    reason: if existing.id == entry.id {
-                        "sameId"
-                    } else {
-                        "conflict"
-                    },
-                    target: Some(existing.id.clone()),
+                    reason,
+                    target: Some(target),
                     earlier: None,
                 });
             } else if layout.is_none() {
@@ -363,7 +380,7 @@ impl Vault {
         let state = if added == 0 {
             self.list()?
         } else {
-            self.commit(next, Some(layout))?
+            self.commit(next, Some(layout), check)?
         };
         Ok(ImportResult {
             state,

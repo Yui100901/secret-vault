@@ -2,7 +2,7 @@
 
 一款离线个人密码本，集中管理账号、密码、密钥和两步验证码。所有数据保存在自己的设备上，无需注册服务账号，不提供云同步或多人共享。
 
-**[v0.9.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.9.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
+**[v0.10.0](https://github.com/Yui100901/secret-vault/releases/tag/v0.10.0)** 请先用虚构账号试用，保留原有密码库和恢复方式。本版本尚未经过独立安全审计。
 
 **English interface** Select **English** on the setup or unlock screen, or use the language button in the vault toolbar. Your choice is saved on this device.
 
@@ -93,7 +93,7 @@ Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 
 ## 导入与迁移
 
-新版本可读取旧库和旧备份。有第三方登录信息时，JSON 和加密备份的内部数据使用 [v2](contracts/transfer-v2.schema.json)，请使用本版或更新版本恢复。无关联信息时仍导出 v1。单条导出不会额外导出提供方账号。导入时仅将同批成功导入的账号互相关联，缺少目标或目标冲突时只保留提供方名称。
+新版本可读取旧库和旧备份。有第三方登录信息时，JSON 和加密备份的内部数据使用 [v2](contracts/transfer-v2.schema.json)，请使用本版或更新版本恢复。无关联信息时仍导出 v1。单条导出不会额外导出提供方账号。导入时仅将同批成功导入的账号互相关联。如果未选提供方或在冲突预览中跳过了它，站点只保留提供方名称。如果迁移文件指定了关联 ID 却缺少对应账号，导入会拒绝整份文件。
 
 在目标设备上先建库并解锁，再点「导入」选择文件。常见表头且没有冲突的文件可直接导入。其他 CSV 可按列位置指定字段，第一行视作表头。预览按逻辑记录列出无效行、重复项与冲突。冲突默认跳过，可逐条选择保留两份。确认时使用已读取并在内存中加密的副本，修改源文件后需取消并重新选择。已有账号保持不变。请核对导入数、跳过数和关键账号后再清理源文件。
 

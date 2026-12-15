@@ -113,11 +113,6 @@ fn validate(bytes: &[u8], password: &str, check: &impl Fn() -> Result<()>) -> Re
         transfer::validate_entry(&e)?;
         transfer::parse_time(&e.created_at)?;
         transfer::parse_time(&e.updated_at)?;
-        for target in e.login_links.iter().filter_map(|l| l.account_id.as_ref()) {
-            if !snapshot.entries.contains_key(&key(target)?) {
-                return Err(Error::Corrupt);
-            }
-        }
         records.push(e);
     }
     if records.len() != count {

@@ -244,7 +244,12 @@ impl Vault {
         Ok(())
     }
 
-    fn commit(&mut self, mut next: Snapshot, layout: Option<Layout>) -> Result<State> {
+    fn commit(
+        &mut self,
+        mut next: Snapshot,
+        layout: Option<Layout>,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<State> {
         let session = self.session()?;
         if let Some(layout) = layout {
             next.layout = session
@@ -254,7 +259,14 @@ impl Vault {
         let mut state = session.state(&next)?;
         state.version = random_id()?;
         let session = self.active.as_mut().ok_or(Error::Locked)?;
-        self.store.commit(Some(&session.snapshot), &next)?;
+        self.store
+            .commit_checked(Some(&session.snapshot), &next, || {
+                check()?;
+                if session.last.elapsed() >= IDLE {
+                    return Err(Error::Locked);
+                }
+                Ok(())
+            })?;
         self.staged = None;
         session.pending = None;
         session.provision = None;
@@ -276,7 +288,7 @@ impl Vault {
         let mut next = self.session()?.snapshot.clone();
         next.header = crypto::rewrap(&next.header, old, new)?;
         check()?;
-        self.commit(next, None)?;
+        self.commit(next, None, check)?;
         self.lock();
         Ok(())
     }
@@ -373,7 +385,7 @@ impl Vault {
         }
         codec.write(&mut next, &e)?;
         check()?;
-        self.commit(next, layout)
+        self.commit(next, layout, check)
     }
     pub fn remove(&mut self, id: &str, master: &str) -> Result<State> {
         self.remove_checked(id, master, || Ok(()))
@@ -399,14 +411,14 @@ impl Vault {
             }
         }
         check()?;
-        self.commit(next, Some(layout))
+        self.commit(next, Some(layout), check)
     }
     fn update_layout(&mut self, change: impl FnOnce(&mut Layout) -> Result<()>) -> Result<State> {
         let s = self.session()?;
         let mut layout = s.codec().layout(&s.snapshot)?;
         change(&mut layout)?;
         let next = s.snapshot.clone();
-        self.commit(next, Some(layout))
+        self.commit(next, Some(layout), || Ok(()))
     }
     pub fn favorite(&mut self, id: &str, enabled: bool) -> Result<State> {
         self.update_layout(|l| {
