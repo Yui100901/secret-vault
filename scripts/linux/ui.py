@@ -1,12 +1,15 @@
 """Installed package UI checks. All data is synthetic and confined to the CI account."""
+import hmac
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 
 display = os.environ['GDK_BACKEND']
@@ -68,10 +71,10 @@ def fill(name, value):
     ''', name, value), name)
 
 
-def choose_file(path):
+def choose_file(path, selector='dialog .primary'):
     if wayland and path.parent != home:
         shutil.copyfile(path, home / path.name)
-    click('dialog .primary')
+    click(selector)
     if not wayland:
         time.sleep(1.5)
         subprocess.run(['xdotool', 'key', 'ctrl+l', 'sleep', '0.3', 'key', 'ctrl+a', 'type', '--delay', '4', str(path)],
@@ -208,7 +211,10 @@ def restore_checks():
     choose_file(source)
     transfer_complete()
     verify_snapshot(source)
-    click('button[aria-label="修改主密码"]')
+    click('button[aria-label="安全与解锁"]')
+    wait(lambda: js("""return document.querySelector('dialog .device-notice')?.textContent.includes('不支持快捷解锁')
+        && !document.querySelector('.security-settings section button')"""), 'Linux settings without a biometric key')
+    click('dialog button[aria-label="修改主密码"]')
     fill('master', master)
     fill('password', rotated)
     fill('repeat', rotated)
@@ -268,7 +274,55 @@ def copy_totp():
         raise RuntimeError('Expected a direct six-digit TOTP copy')
 
 
+def quick_totp_checks():
+    # Reuse the QR decoder's public RFC fixture and the real GTK picker.
+    path = home / 'quick.png'
+    matrix = Path('src-tauri/src/qr-test.txt').read_text().splitlines()
+    size = len(matrix) * 5
+
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
+
+    pixels = b''.join((b'\0' + b''.join((b'\0' if bit == '1' else b'\xff') * 5 for bit in row)) * 5
+                      for row in matrix)
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 0, 0, 0, 0))
+                     + chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b''))
+
+    fill('master', master)
+    click('.welcome .primary')
+    click('.quick-totp-button')
+    choose_file(path, '.quick-totp .totp-editor .camera-trigger + button')
+    wait(lambda: js("""return document.querySelector('.quick-totp [name=name]')?.value.includes('alice')
+        && document.querySelector('.quick-totp [name=totp]')?.value === ''"""), 'QR name without seed')
+    assert js('return document.querySelectorAll(".select-entry").length') == 11
+    js("""const n = document.querySelector('.quick-totp [name=name]')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(n, 'Quick OTP')
+        n.dispatchEvent(new Event('input', {bubbles:true}))""")
+    start = int(time.time()) - 1
+    click('.quick-totp .primary')
+    wait(lambda: js("""return document.querySelectorAll('.select-entry').length === 12
+        && document.querySelector('.account')?.textContent.includes('Quick OTP')
+        && document.querySelector('.account .otp') !== null"""), 'standalone OTP account')
+    assert not js("""return !!document.querySelector('button[aria-label="查看密码"]')""")
+    copy_totp()
+    actual = clipboard()
+    for step in range(start // 30, int(time.time()) // 30 + 1):
+        digest = hmac.digest(b'12345678901234567890', step.to_bytes(8, 'big'), 'sha1')
+        off = digest[-1] & 15
+        value = int.from_bytes(digest[off:off+4], 'big') & 0x7fffffff
+        if actual == b'%06d' % (value % 1000000):
+            break
+    else:
+        raise RuntimeError('Unexpected copied OTP from the QR fixture')
+    click('button[aria-label="锁定密码本"]')
+    wait(lambda: js("return !!document.querySelector('.welcome')"), 'locked after QR')
+    print('PASS installed QR picker, editable name, explicit save and direct verified TOTP copy')
+
+
 def exercise():
+    wait(lambda: js('''return document.querySelector('.welcome .device-notice')?.textContent.includes('不支持快捷解锁')
+        && !document.querySelector('.setup-device input')'''), 'Linux requires master password on first launch')
+    print('PASS Linux first-run password fallback without a biometric key')
     fill('master', master)
     fill('confirm', master)
     click('.welcome .primary')
@@ -327,6 +381,7 @@ def exercise():
         raise RuntimeError('Overwrote another application’s clipboard')
     print('PASS native encrypted export, private file mode and preserved clipboard')
     restore_checks()
+    quick_totp_checks()
 
 
 browser = home / 'browser'

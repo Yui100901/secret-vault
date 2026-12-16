@@ -338,6 +338,30 @@ async function exercise(page, child) {
     }
   }
   await checkSecrets()
+  if (phase === 'restore') {
+    stage = 'create a TOTP-only account from an otpauth URI in WebView2'
+    await click('添加动态码 (TOTP / 2FA / MFA)')
+    await fill('totp', 'otpauth://totp/Example%3Aalice?secret=' + seed)
+    await modal.locator('[role=status]').filter({ hasText: 'alice' }).waitFor()
+    check((await modal.locator('[name=name]').inputValue()).includes('alice'))
+    await fill('name', 'Quick OTP')
+    await click('保存账号')
+    await modal.waitFor({ state: 'detached' })
+    await page.locator('.account h1').filter({ hasText: 'Quick OTP' }).waitFor()
+    check(await list.count() === manual.length + imported.length + 1)
+    check(await button('查看密码').count() === 0)
+    await click('复制当前动态验证码')
+    await page.getByRole('status').filter({ hasText: '已复制当前动态验证码' }).waitFor()
+    const copiedAt = Math.floor(Date.now() / 30000)
+    await verifyCopy([expectedTotp(copiedAt), expectedTotp(copiedAt - 1)])
+    stage = 'keep raw seed behind independent master verification'
+    await click('查看TOTP 原始密钥')
+    await modal.locator('[name=master]').waitFor()
+    check(await page.locator('.revealed').count() === 0)
+    await click('取消')
+    await modal.waitFor({ state: 'detached' })
+    console.log('PASS installed URI, renamed TOTP-only account, verified clipboard and seed reauthentication')
+  }
   stage = 'lock before closing'
   await click('锁定密码本')
   await page.getByRole('heading', { name: '解锁密码本' }).waitFor()

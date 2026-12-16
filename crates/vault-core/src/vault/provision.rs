@@ -184,6 +184,50 @@ mod tests {
     }
 
     #[test]
+    fn unnamed_qr_can_be_named_once_and_restored_as_a_totp_only_account() -> Result<()> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("quick.db");
+        let mut vault = Vault::open(&path)?;
+        vault.create(MASTER)?;
+        let uri = format!("otpauth://totp/?secret={KEY}&period=60&digits=8");
+        let review = vault.review_totp(None, &uri, true)?;
+        assert!(review.issuer.is_empty() && review.account.is_empty());
+        let token = review.token.unwrap();
+        assert!(vault.list()?.entries.is_empty());
+        let mut named = Draft::default();
+        named.name = "我的动态码".into();
+        let state = vault.save_with_qr(&token, named.clone(), None, None, || Ok(()))?;
+        let id = &state.layout.all_ids[0];
+        assert_eq!(
+            vault
+                .save_with_qr(&token, named, None, None, || Ok(()))
+                .err(),
+            Some(Error::Expired)
+        );
+        let state = vault.favorite(id, true)?;
+        let image = vault.snapshot(&state.version)?;
+        drop(vault);
+        let check = |v: &mut Vault| -> Result<()> {
+            let state = v.unlock(MASTER)?;
+            assert_eq!(state.entries.len(), 1);
+            let a = &state.entries[0];
+            assert!(a.has_totp && !a.has_password && a.name == "我的动态码");
+            assert!(a.urls.is_empty() && a.username.is_empty() && a.email.is_empty());
+            assert_eq!(&state.layout.favorite_ids, &state.layout.all_ids);
+            // The same counter as RFC 6238 at 1,111,111,109 s for a 60 s period.
+            let code = v.totp_with_clock(id, || Ok(2_222_222_218))?;
+            assert_eq!(code.code, "07081804");
+            assert_eq!(code.expires_at, 2_222_222_220);
+            Ok(())
+        };
+        check(&mut Vault::open(&path)?)?;
+        let mut other = Vault::open(&temp.path().join("other.db"))?;
+        let plan = other.review_restore(None, None, &image, MASTER, || Ok(()))?;
+        other.confirm_restore(&plan.token, true, || Ok(()))?;
+        check(&mut other)
+    }
+
+    #[test]
     fn staged_qr_is_bound_to_the_editor_and_never_bypasses_reauthentication() {
         let temp = tempfile::tempdir().unwrap();
         let mut v = Vault::open(&temp.path().join("vault.db")).unwrap();

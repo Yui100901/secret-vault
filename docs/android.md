@@ -6,11 +6,11 @@
 
 1. 登录 GitHub，从 [Android test APK 工作流](https://github.com/Yui100901/secret-vault/actions/workflows/android.yml) 对应提交的成功构建中下载 ARM64 产物。解压得到 `Secret-Vault-<版本>-android-arm64-v8a-test.apk` 和同名 `.sha256` 文件。
 2. 在解压目录运行 `sha256sum -c *.apk.sha256`。Windows 可用 `Get-FileHash .\*.apk -Algorithm SHA256`，核对文件摘要和 GitHub 构建摘要。来源或摘要不符时停止安装。
-3. 将 APK 传到手机，用系统安装器打开，确认安装来源和应用名称。使用虚构账号试用，首次启动时创建主密码。
+3. 将 APK 传到手机，用系统安装器打开，确认安装来源和应用名称。使用虚构账号试用，首次启动时创建主密码。系统支持时可选用强生物识别，稍后也可从「设置 → 安全与解锁」管理。
 
 **每次测试构建都使用临时签名，不同构建不能直接覆盖安装。** 私钥仅用于签名本次构建，随后删除。当前测试包没有正式分发签名。卸载或清除应用数据会删除私有密码本，请务必先导出 `.pvault`，在另一台设备上验证恢复，再卸载旧包。
 
-本地文件位于应用私有目录的 `no_backup/vault.sqlite3`。Release APK 不申请网络或全盘访问权限。系统自动备份和设备间复制均已禁用。请按[文件迁移与真机复核说明](android-native.md)操作。
+本地文件位于应用私有目录的 `no_backup/vault.sqlite3`。Release APK 不申请网络或全盘访问权限。相机仅在主动扫码时申请，拒绝后仍可手动输入或使用图片。系统自动备份和设备间复制均已禁用。请按[文件迁移与真机复核说明](android-native.md)操作。
 
 ## 从源码构建
 

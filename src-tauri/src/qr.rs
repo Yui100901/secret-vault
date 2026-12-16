@@ -1,4 +1,5 @@
-//! Offline TOTP provisioning. No URI, source file path or bitmap crosses IPC.
+//! Offline TOTP provisioning. Only the desktop camera sends a bounded
+//! grayscale frame over IPC. Decoded QR contents stay in the native process.
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
 use vault_core::{Error, Result};
@@ -46,17 +47,55 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     } else {
         Zeroizing::new(image.into_luma8().into_raw())
     };
+    identify(w, h, &pixels)?.ok_or(Error::Invalid)
+}
+
+// Check the dimensions and encoded length before allocating anything. The
+// desktop camera downsamples the full view to at most 720 pixels per side.
+pub(super) fn frame(width: u32, height: u32, luma: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    if !(21..=720).contains(&width) || !(21..=720).contains(&height) {
+        return Err(Error::Invalid);
+    }
+    let count = (width * height) as usize;
+    if data_encoding::BASE64.encode_len(count) != luma.len() {
+        return Err(Error::Invalid);
+    }
+    let mut pixels = Zeroizing::new(vec![0; count.div_ceil(3) * 3]);
+    let len = data_encoding::BASE64
+        .decode_mut(luma.as_bytes(), &mut pixels)
+        .map_err(|_| Error::Invalid)?;
+    frame_bytes(width, height, &pixels[..len])
+}
+
+// Android hands its camera's luminance plane directly to the same decoder.
+pub(super) fn frame_bytes(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    if !(21..=1280).contains(&width)
+        || !(21..=1280).contains(&height)
+        || (width * height) as usize != pixels.len()
+    {
+        return Err(Error::Invalid);
+    }
+    identify(width, height, pixels)
+}
+
+// In a live preview a blurred or partial code is normal. Keep looking until
+// one can be decoded, but never choose between multiple visible candidates.
+fn identify(w: u32, h: u32, pixels: &[u8]) -> Result<Option<Zeroizing<Vec<u8>>>> {
     let mut scanner = quircs::Quirc::default();
-    let mut codes = scanner.identify(w as usize, h as usize, &pixels);
+    let mut codes = scanner.identify(w as usize, h as usize, pixels);
     let first = codes.next();
     let single = codes.next().is_none();
     scanner.pixels.zeroize();
     if !single {
         return Err(Error::Invalid);
     }
-    let code = first.and_then(|v| v.ok()).ok_or(Error::Invalid)?;
-    let data = code.decode().map_err(|_| Error::Invalid)?;
-    Ok(Zeroizing::new(data.payload))
+    Ok(first
+        .and_then(|code| code.ok()?.decode().ok())
+        .map(|data| Zeroizing::new(data.payload)))
 }
 
 #[cfg(test)]
@@ -84,6 +123,50 @@ mod tests {
             let data = decode(&screenshot(1, format)).unwrap();
             assert_eq!(&data[..], URI.as_bytes());
         }
+    }
+
+    #[test]
+    fn camera_frames_share_the_image_decoder_and_reject_ambiguous_input() {
+        for copies in [1, 2] {
+            let pixels = image::load_from_memory(&screenshot(copies, ImageFormat::Png))
+                .unwrap()
+                .into_luma8();
+            let (w, h) = pixels.dimensions();
+            let raw = frame_bytes(w, h, pixels.as_raw());
+            let encoded = frame(w, h, &data_encoding::BASE64.encode(pixels.as_raw()));
+            for result in [raw, encoded] {
+                if copies == 1 {
+                    assert_eq!(&result.unwrap().unwrap()[..], URI.as_bytes());
+                } else {
+                    assert!(matches!(result, Err(Error::Invalid)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_code_in_a_landscape_sensor_frame_needs_no_orientation_metadata() {
+        let qr = image::load_from_memory(&screenshot(1, ImageFormat::Png))
+            .unwrap()
+            .into_luma8();
+        let mut view = GrayImage::from_pixel(640, 480, image::Luma([192]));
+        image::imageops::replace(&mut view, &image::imageops::rotate90(&qr), 160, 104);
+        let payload = frame_bytes(640, 480, view.as_raw()).unwrap().unwrap();
+        assert_eq!(&payload[..], URI.as_bytes());
+    }
+
+    #[test]
+    fn empty_view_is_retryable_but_malformed_camera_buffers_are_rejected() {
+        let white = vec![255; 25 * 25];
+        let input = data_encoding::BASE64.encode(&white);
+        assert!(frame(25, 25, &input).unwrap().is_none());
+        assert!(frame(u32::MAX, u32::MAX, &input).is_err());
+        assert!(frame(1, 625, &input).is_err());
+        assert!(frame(721, 25, &input).is_err());
+        assert!(frame(25, 25, &"!".repeat(input.len())).is_err());
+        assert!(frame(25, 25, &data_encoding::BASE64.encode(&[0; 627])).is_err());
+        assert!(frame_bytes(1281, 25, &white).is_err());
+        assert!(frame_bytes(25, 24, &white).is_err());
     }
 
     #[test]

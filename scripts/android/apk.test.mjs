@@ -10,7 +10,25 @@ import { androidVersionCode, checkApk, checkRunner, checkSigner, checkUpgrade } 
 
 const options = { identifier: 'example.vault', version: '1.2.3', abi: 'arm64-v8a', android: { minSdkVersion: 24, versionCode: 42 } }
 const info = "package: name='example.vault' versionCode='42' versionName='1.2.3'\nsdkVersion:'24'\nnative-code: 'arm64-v8a'\n"
-const manifest = 'A: android:allowBackup(0x01010280)=(type 0x12)0x0\n'
+const baselineManifest = 'A: android:allowBackup(0x01010280)=(type 0x12)0x0\n'
+const manifest = baselineManifest + 'android.permission.CAMERA\nandroid.permission.USE_BIOMETRIC\nandroid.permission.USE_FINGERPRINT\n'
+
+test('camera and biometric permissions are scoped to optional hardware, with no audio or gallery', () => {
+  for (const value of ['CAMERA', 'USE_BIOMETRIC', 'USE_FINGERPRINT']) {
+    assert.throws(() => checkApk(info, manifest.replace(value, ''), options))
+  }
+  for (const value of ['RECORD_AUDIO', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO']) {
+    assert.throws(() => checkApk(info, manifest + 'android.permission.' + value, options))
+  }
+  for (const value of ['camera', 'camera.autofocus', 'fingerprint']) {
+    assert.throws(() => checkApk(info + `uses-feature: name='android.hardware.${value}'`, manifest, options))
+    assert.throws(() => checkApk(info + `  uses-feature: name='android.hardware.${value}'`, manifest, options))
+    assert.throws(() => checkApk(info + `  uses-implied-feature: name='android.hardware.${value}'`, manifest, options))
+    assert.equal(checkApk(info + `uses-feature-not-required: name='android.hardware.${value}'`, manifest, options), 42)
+  }
+  assert.equal(checkApk(info, baselineManifest, { ...options, baseline: true }), 42)
+  assert.throws(() => checkApk(info, baselineManifest + 'android.permission.INTERNET', { ...options, baseline: true }))
+})
 
 test('APK must match the expected app, version, ABI and privacy policy', () => {
   assert.equal(checkApk(info, manifest, options), 42)
@@ -96,6 +114,9 @@ test('verify signed downloads and actual upgrade pairs against independent recor
   tool(join(sdk, 'aapt'), `
     if [ "$2" = xmltree ]; then
       echo 'A: android:allowBackup(0x01010280)=(type 0x12)0x0'
+      case "$3" in
+        */new.apk) echo 'android.permission.CAMERA android.permission.USE_BIOMETRIC android.permission.USE_FINGERPRINT' ;;
+      esac
     else
       cat "$3"
     fi

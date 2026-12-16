@@ -27,7 +27,9 @@ ditto -x -k "$stage/input.zip" "$stage/input"
 app="$stage/input/Secret Vault.app"
 check_app "$app" "$version" test
 check_release_build "$app" "$version"
-codesign --force --options runtime --timestamp --sign "$SV_MAC_IDENTITY" "$app"
+write_app_entitlements "$app" "$stage"
+codesign --force --options runtime --timestamp --entitlements "$stage/entitlements.plist" \
+  --sign "$SV_MAC_IDENTITY" "$app"
 check_developer_id "$app" com.yui100901.secretvault
 # ZIP containers cannot be stapled. Staple the app and then create both final containers.
 ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/submission.zip"

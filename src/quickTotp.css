@@ -1,0 +1,16 @@
+.list-head .quick-totp-button {
+  min-height: 35px;
+  padding-inline: 10px;
+  color: var(--accent);
+}
+.quick-totp [hidden] { display: none }
+.quick-totp .quick-help strong { color: var(--accent); font-size: 14px }
+.quick-totp video { width: 100%; min-height: 120px; max-height: 45vh; border-radius: 12px; background: var(--ink) }
+.quick-totp .totp-editor { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.quick-totp .totp-editor > * { grid-column: 1 / -1 }
+.quick-totp .totp-editor .camera-trigger,
+.quick-totp .totp-editor .camera-trigger + button { grid-column: auto; padding: 8px }
+.quick-totp .camera-trigger { color: var(--accent); background: var(--soft); border-color: transparent }
+@media (max-width: 780px), (pointer: coarse) {
+  .list-head .quick-totp-button { min-height: 44px }
+}

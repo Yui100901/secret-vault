@@ -1,0 +1,26 @@
+export const quickTotp = {
+  'zh-CN': {
+    shortcut: '动态码',
+    title: '添加动态码',
+    help: '扫描 TOTP 绑定二维码或输入密钥。只需账号名称，无需登录密码。',
+    scan: '扫描二维码',
+    stop: '停止扫描',
+    aiming: '将一个 TOTP 二维码放入画面，识别在本机完成。',
+    invalid: '请仅对准一个有效的 TOTP 绑定二维码。暂不支持 HOTP 或普通网址。',
+    unavailable: '无法使用相机。请检查相机权限，或改用图片、手动输入密钥。',
+    timeout: '扫描已超时。请重新扫描，或改用图片、手动输入密钥。',
+    name: '例如，工作邮箱',
+  },
+  en: {
+    shortcut: 'OTP',
+    title: 'Add a one-time code',
+    help: 'Scan the TOTP setup code or enter a secret. Only an account name is needed, no login password.',
+    scan: 'Scan QR code',
+    stop: 'Stop scanning',
+    aiming: 'Show one TOTP setup code to the camera. Scanning stays on this device.',
+    invalid: 'Scan one valid TOTP setup code. HOTP and website URLs are not supported.',
+    unavailable: 'Camera unavailable. Check permissions, import a QR image or enter the secret.',
+    timeout: 'Scan timed out. Scan again, import a QR image or enter the secret.',
+    name: 'For example, Work email',
+  },
+}

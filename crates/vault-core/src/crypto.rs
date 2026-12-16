@@ -45,6 +45,29 @@ pub(crate) struct Daily {
     public: Key,
 }
 
+impl Daily {
+    fn decode(raw: &[u8]) -> Result<Self> {
+        if raw.len() != DAILY_LEN {
+            return Err(Error::Corrupt);
+        }
+        let mut daily = Self::default();
+        daily.record.copy_from_slice(&raw[..32]);
+        daily.otp.copy_from_slice(&raw[32..64]);
+        daily.backup.copy_from_slice(&raw[64..96]);
+        daily.public.copy_from_slice(&raw[96..128]);
+        Ok(daily)
+    }
+
+    fn encode(&self) -> Zeroizing<[u8; DAILY_LEN]> {
+        let mut raw = Zeroizing::new([0; DAILY_LEN]);
+        raw[..32].copy_from_slice(&self.record);
+        raw[32..64].copy_from_slice(&self.otp);
+        raw[64..96].copy_from_slice(&self.backup);
+        raw[96..].copy_from_slice(&self.public);
+        raw
+    }
+}
+
 pub(crate) struct Reveal(Zeroizing<Key>);
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -152,12 +175,7 @@ impl Header {
     fn read_daily(&self, kek: &Key) -> Result<Daily> {
         self.validate()?;
         let raw = open_box(kek, &self.daily_aad(), &self.daily_box).map_err(|_| Error::Auth)?;
-        let mut daily = Daily::default();
-        daily.record.copy_from_slice(&raw[..32]);
-        daily.otp.copy_from_slice(&raw[32..64]);
-        daily.backup.copy_from_slice(&raw[64..96]);
-        daily.public.copy_from_slice(&raw[96..128]);
-        Ok(daily)
+        Daily::decode(&raw)
     }
 
     fn read_both(&self, kek: &Key) -> Result<(Daily, Reveal)> {
@@ -183,12 +201,7 @@ fn wrap(vault_id: [u8; 16], password: &str, daily: &Daily, sk: &Reveal) -> Resul
     };
     let kek = derive(password, &header.salt)?;
     header.reveal_box = seal_box(&kek, &header.aad(b"PVLT-REV"), &sk.0[..])?;
-    let mut raw = Zeroizing::new([0; DAILY_LEN]);
-    raw[..32].copy_from_slice(&daily.record);
-    raw[32..64].copy_from_slice(&daily.otp);
-    raw[64..96].copy_from_slice(&daily.backup);
-    raw[96..].copy_from_slice(&daily.public);
-    header.daily_box = seal_box(&kek, &header.daily_aad(), &raw[..])?;
+    header.daily_box = seal_box(&kek, &header.daily_aad(), &daily.encode()[..])?;
     // Validate both wire envelopes and the HPKE key pair before publication.
     header.read_both(&kek)?;
     Ok(header)
@@ -229,6 +242,71 @@ pub(crate) fn verify(header: &Header, password: &str) -> Result<Reveal> {
 pub(crate) fn rewrap(header: &Header, old: &str, new: &str) -> Result<Header> {
     let (daily, sk) = authenticate(header, old)?;
     wrap(header.vault_id, new, &daily, &sk)
+}
+
+// Device authorization protects a random key. It can open only the daily
+// capabilities, never the password-derived key or the reveal private key.
+pub(crate) fn device_secret() -> Result<Zeroizing<String>> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    fill(&mut key[..])?;
+    Ok(Zeroizing::new(data_encoding::HEXLOWER.encode(&key[..])))
+}
+
+fn device_key(secret: &str) -> Result<Zeroizing<Key>> {
+    if secret.len() != 64 {
+        return Err(Error::Auth);
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    data_encoding::HEXLOWER
+        .decode_mut(secret.as_bytes(), &mut key[..])
+        .map_err(|_| Error::Auth)?;
+    Ok(key)
+}
+
+impl Header {
+    fn device_aad(&self, id: &str, sealed: &str) -> Result<Vec<u8>> {
+        self.validate()?;
+        crate::records::key(id)?;
+        if !(1..=4096).contains(&sealed.len()) {
+            return Err(Error::Invalid);
+        }
+        // Fixed sizes for the authenticated header and local key alias.
+        // The trailing platform-specific ciphertext or marker is variable.
+        let mut aad = self.aad(b"PVLT-DEV");
+        aad.extend(&self.daily_box);
+        aad.extend(&self.reveal_box);
+        aad.extend(id.as_bytes());
+        aad.extend(sealed.as_bytes());
+        Ok(aad)
+    }
+
+    pub(crate) fn seal_device(
+        &self,
+        id: &str,
+        sealed: &str,
+        secret: &str,
+        daily: &Daily,
+    ) -> Result<Vec<u8>> {
+        let aad = self.device_aad(id, sealed)?;
+        let key = device_key(secret)?;
+        if sealed.contains(secret) {
+            return Err(Error::Invalid);
+        }
+        seal_box(&key, &aad, &daily.encode()[..])
+    }
+
+    pub(crate) fn open_device(
+        &self,
+        id: &str,
+        sealed: &str,
+        secret: &str,
+        envelope: &[u8],
+    ) -> Result<Daily> {
+        let aad = self.device_aad(id, sealed)?;
+        let key = device_key(secret)?;
+        let raw = open_box(&key, &aad, envelope).map_err(|_| Error::Auth)?;
+        Daily::decode(&raw)
+    }
 }
 
 pub(crate) fn seal(daily: &Daily, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>> {
@@ -466,6 +544,7 @@ mod tests {
         };
         let mut snapshot = Snapshot {
             header,
+            device: None,
             layout: codec.seal_layout(1, &Layout::default())?,
             entries: Default::default(),
         };

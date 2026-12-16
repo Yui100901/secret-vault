@@ -47,7 +47,7 @@ function inspect(apk, baseline = false) {
     version: env.SV_ANDROID_PREVIOUS_VERSION,
     android: { ...android, versionCode: Number(previous) },
   } : { version, android }
-  const code = checkApk(info, manifest, { identifier, abi, ...expected })
+  const code = checkApk(info, manifest, { identifier, abi, baseline, ...expected })
   if (!baseline) checkUpgrade(code, previous)
   return { code, version: expected.version }
 }

@@ -12,7 +12,7 @@ static gboolean choose_fixture(gpointer unused) {
         "01-chromium.csv", "02-edge-like.csv", "03-firefox.csv", "04-aliases.csv",
         "all.json", "transfer.pvault", "original.svault",
         "before-cancel.svault", "original.svault", "original.svault",
-        "before-replace.svault", "original.svault"
+        "before-replace.svault", "original.svault", "quick.png"
     };
     static guint index = 0;
     if (index == G_N_ELEMENTS(files))

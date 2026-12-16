@@ -32,23 +32,42 @@ const tauri = (...args) => run(process.execPath, ['node_modules/@tauri-apps/cli/
 function prepare() {
   tauri('android', 'init', '--ci', '--skip-targets-install')
   const kotlin = join(main, 'java', ...identifier.split('.'))
-  for (const file of ['MainActivity.kt', 'VaultDocumentsPlugin.kt']) {
+  for (const file of ['MainActivity.kt', 'VaultDocumentsPlugin.kt', 'VaultDevice.kt', 'VaultScanner.kt']) {
     cpSync(join('scripts/android', file), join(kotlin, file))
   }
+  const gradlePath = join(app, 'build.gradle.kts')
+  const gradle = read(gradlePath)
+  const dependencies = [
+    'androidx.biometric:biometric:1.1.0',
+    'androidx.camera:camera-camera2:1.4.2',
+    'androidx.camera:camera-lifecycle:1.4.2',
+    'androidx.camera:camera-view:1.4.2',
+  ].map(dep => `    implementation("${dep}")`).join('\n')
+  if (!gradle.includes(dependencies)) {
+    writeFileSync(gradlePath, gradle + `\ndependencies {\n${dependencies}\n}\n`)
+  }
   const manifestPath = join(main, 'AndroidManifest.xml')
-  const manifest = read(manifestPath)
+  let manifest = read(manifestPath)
   if (!manifest.includes('android:allowBackup="false"')) {
     if (!manifest.includes('<application') || !manifest.includes('<activity')) {
       throw new Error('Unexpected Android manifest template')
     }
-    writeFileSync(manifestPath, manifest
+    manifest = manifest
       .replace(/\s*<uses-permission android:name="android.permission.INTERNET"\s*\/>/, '')
       .replace('<application', `<application
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"`)
-      .replace('<activity', '<activity android:windowSoftInputMode="adjustResize"'))
+      .replace('<activity', '<activity android:windowSoftInputMode="adjustResize"')
   }
+  if (!manifest.includes('android.permission.CAMERA')) {
+    manifest = manifest.replace('<application', `<uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
+    <application`)
+  }
+  writeFileSync(manifestPath, manifest)
   // Only dev builds can reach the local development server. Drop transitive grants in release.
   for (const kind of ['debug', 'release']) {
     const dir = join(app, 'src', kind)
