@@ -34,6 +34,7 @@ Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装�
 ## Android ARM64
 
 - 无密钥构建使用 `pnpm run build:android`。保留控制台记录的 `*-release-unsigned.apk` 及其摘要，临时签名的 `*-test.apk` 只用于测试。
+- 本仓库分支的 PR 或 main 手动构建会单独保留 `android-arm64-unsigned-<构建提交>` 7 天。只接受已复核且合入 main 的同一文件树。核对工作流的提交、文件树和附件归档摘要，解压后确认只有 `arm64-release-unsigned.apk`，再将该文件的 SHA-256 与构建日志中 `Unsigned APK for separate review` 的记录逐字比对。归档摘要、未签名原件摘要、测试包摘要和最终包摘要各不相同。不要安装或发布未签名原件。
 - 签名机使用 JDK 21、Android Build Tools 36.0.0，设置 `JAVA_HOME` 和 `ANDROID_HOME` 绝对路径。密钥库必须位于检出目录外，由密钥管理系统限制访问。签名步骤注入 `SV_ANDROID_KEYSTORE` 绝对路径、`SV_ANDROID_ALIAS`、`SV_ANDROID_STORE_PASSWORD` 和 `SV_ANDROID_KEY_PASSWORD`。不要通过命令行传入口令。
 - 设置已核准的 `SV_ANDROID_CERT_SHA256` 和上一个同证书构建的 `SV_ANDROID_PREVIOUS_VERSION_CODE`。首次采用该证书时填 0，此后从受保护的发布记录读取并在签名成功后更新。执行 `node scripts/android/sign.mjs <路径>/<名称>-release-unsigned.apk`。输出位于 `artifacts/stable/android/<版本>/`。
 - 用加密离线副本备份正式密钥库，独立保管恢复凭据。在另一台受控机器恢复副本，以同一公开指纹签署下一候选包并复验。恢复失败或指纹变化时暂停发布。
