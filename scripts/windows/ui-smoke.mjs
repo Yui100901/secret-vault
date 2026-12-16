@@ -14,7 +14,7 @@ import { chromium } from 'playwright-core'
 const run = promisify(execFile)
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 const [exe, phase, tempRoot] = process.argv.slice(2)
-const phases = ['create', 'upgrade', 'reinstall', 'transfer', 'restore']
+const phases = ['create', 'upgrade', 'portable', 'reinstall', 'transfer', 'restore']
 if (process.env.SV_TEST_RUNNER !== 'github-hosted' || process.platform !== 'win32' || !phases.includes(phase) || !isAbsolute(exe ?? '') ||
     basename(exe).toLowerCase() !== 'secret-vault.exe' || !isAbsolute(tempRoot ?? '')) {
   console.error('Expected the installed Secret Vault executable, smoke phase and absolute work directory on Windows.')

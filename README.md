@@ -16,7 +16,7 @@
 
 | 平台 | 目标环境 | 格式与签名 | 本地构建 |
 | --- | --- | --- | --- |
-| [Windows](#windows-安装) | Windows 10 22H2 / 11 x64 | 当前用户 NSIS 安装包，未签名 | `pnpm run build:windows` |
+| [Windows](#windows-安装) | Windows 10 22H2 / 11 x64 | 当前用户 NSIS 安装包或 ZIP 免安装版，均未签名 | `pnpm run build:windows` |
 | [Android](docs/android.md) | Android 7.0 起，ARM64 | 临时测试签名 APK | `pnpm run build:android` |
 | [Linux](docs/linux.md) | Ubuntu 24.04 x86_64 | 未签名的 DEB | `pnpm run build:linux` |
 | [macOS](docs/macos.md) | macOS 12 起，Apple Silicon | DMG 和 APP 压缩包，临时签名，未经公证 | `pnpm run build:macos` |
@@ -28,13 +28,19 @@
 目标平台为 Windows 10 22H2 和 Windows 11 的 x64 版本。安装范围为当前用户。运行应用无需安装 Node.js、Rust 或开发工具。安装包内含 WebView2 引导程序，电脑缺少 WebView2 时需要联网下载运行时，装好后可以离线使用密码本。
 
 1. 登录 GitHub，打开 [Windows installer 工作流](https://github.com/Yui100901/secret-vault/actions/workflows/windows-installer.yml)，选择与目标分支和提交对应的成功构建。从 **Artifacts** 下载 `Secret-Vault-<版本>-windows-x64` 并解压。构建产物保留 30 天。
-2. 在解压目录打开 PowerShell，运行下面的命令。确认输出的 SHA-256 与该次构建摘要及同目录的 `.sha256` 文件一致。**当前安装包未签名**，Windows 可能提示发布者未知。校验值只能用来核对文件，请确认构建来源。来源不明或校验不符时停止安装。
+2. 在解压目录打开 PowerShell，运行下面的命令。确认输出的 SHA-256 与该次构建摘要及同目录的 `.sha256` 文件一致。**安装包和免安装程序均未签名**，Windows 可能提示发布者未知。校验值只能用来核对文件，请确认构建来源。来源不明或校验不符时停止安装。
 3. 双击 `Secret-Vault-<版本>-windows-x64-setup.exe`，按向导安装。默认程序目录为 `%LOCALAPPDATA%\Secret Vault`。从开始菜单打开 Secret Vault，创建主密码，退出后重新打开并解锁。
 
 ```powershell
 Get-FileHash .\Secret-Vault-*-windows-x64-setup.exe -Algorithm SHA256
 Get-Content .\Secret-Vault-*-windows-x64-setup.exe.sha256
 ```
+
+### ZIP 免安装版
+
+已安装 WebView2 的电脑可以下载 `Secret-Vault-<版本>-windows-x64-portable.zip`。用 `Get-FileHash .\Secret-Vault-*-windows-x64-portable.zip -Algorithm SHA256` 核对 ZIP 摘要后，完整解压到当前用户的独立文件夹，运行 `secret-vault.exe`。缺少 WebView2 时请用安装包引导安装运行时。
+
+安装版和免安装版在同一 Windows 用户下共用本地密码本。请勿同时运行。更新前先验证加密备份并退出应用，将新版解压到新文件夹，用原主密码核对数据后再移除旧程序。删除解压目录会保留用户数据。换机请使用加密迁移文件，单独复制程序不会带走密码本。
 
 ### 升级、卸载与换机
 
@@ -153,9 +159,9 @@ pnpm run build:desktop:debug
 
 ### 构建 Windows 安装包
 
-在 Windows x64 上按上述步骤安装开发依赖后运行 `pnpm run build:windows`。构建使用 MSVC 目标和锁定的依赖，首次构建需要联网获取打包工具。输出位于 `artifacts/windows/<版本>/`，包括 NSIS 安装包和 SHA-256 校验文件。发布新版本时同步更新 `package.json`、Tauri 配置、两份 Cargo 清单和对应锁文件，并递增 macOS 构建号。运行 `node scripts/check-build.mjs` 核对版本。四端 CI 在上传前分别核对本次文件清单和 SHA-256，并在任务摘要中记录提交、文件树、文件大小和签名模式。
+在 Windows x64 上按上述步骤安装开发依赖并将 7-Zip 安装到默认位置后运行 `pnpm run build:windows`。构建使用 MSVC 目标和锁定的依赖，首次构建需要联网获取打包工具。输出位于 `artifacts/windows/<版本>/`，包括 NSIS 安装包、免安装 ZIP 和各自的 SHA-256 校验文件。发布新版本时同步更新 `package.json`、Tauri 配置、两份 Cargo 清单和对应锁文件，并递增 macOS 构建号。运行 `node scripts/check-build.mjs` 核对版本。四端 CI 在上传前分别核对本次文件清单和 SHA-256，并在任务摘要中记录提交、文件树、文件大小和签名模式。
 
-正式签名需在受保护的独立环境中进行，默认 CI 仅生成测试包。操作及验证方法见 [Windows 与 Android](docs/signing-windows-android.md)、[Linux](docs/linux.md) 和 [macOS](docs/macos.md)。跨平台自动化在 Linux 与 macOS 间分别往返迁移 v1 文件和包含第三方登录关联的 v2 文件。Android 15 模拟器经系统文档选择器验证 v2 往返。最终安装包的真实设备双向迁移另行验收。
+Windows 从 1.0 起每版同时提供未签名的 EXE 和 ZIP。Android 正式签名在受保护的独立环境中进行。操作及验证方法见 [Windows 与 Android](docs/signing-windows-android.md)、[Linux](docs/linux.md) 和 [macOS](docs/macos.md)。跨平台自动化在 Linux 与 macOS 间分别往返迁移 v1 文件和包含第三方登录关联的 v2 文件。Android 15 模拟器经系统文档选择器验证 v2 往返。最终安装包的真实设备双向迁移另行验收。
 
 工作流进入默认分支后，可在 **Actions → Windows installer → Run workflow** 选择分支手动构建。工作流使用一次性 Windows 环境，以同一份源码生成的 `0.0.0` 作为升级测试基线。安装版测试覆盖建库、重启解锁、升级、卸载重装、敏感操作重验、TOTP、原生文件选择器与加密迁移。只有测试通过才上传当前版本，测试基线和测试密码本不随包分发。
 

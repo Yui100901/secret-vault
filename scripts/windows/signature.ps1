@@ -1,7 +1,7 @@
 # Both the signing runner and the disposable standard user verify the same policy.
 function Assert-Publisher($Signature, [switch]$Stable) {
     if (!$Stable) {
-        if ($Signature.Status -ne 'NotSigned') { throw 'Expected an unsigned test installer.' }
+        if ($Signature.Status -ne 'NotSigned') { throw 'Expected an unsigned Windows executable.' }
         return
     }
     if ($env:SV_WINDOWS_CERT_SHA256 -notmatch '^[a-fA-F0-9]{64}$' -or
