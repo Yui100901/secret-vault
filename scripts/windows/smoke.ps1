@@ -116,6 +116,26 @@ Test-InstalledApp upgrade
 $before = Get-Digest $database
 Uninstall-Package
 Assert-Check ((Get-Digest $database) -eq $before) 'Default uninstall preserved the database byte for byte'
+if (!$Stable) {
+    $zip = $setup.Replace('-setup.exe', '-portable.zip')
+    $hashLine = (Get-Content -LiteralPath "$zip.sha256" -Raw).TrimEnd()
+    Assert-Check ($hashLine -ceq "$(Get-Digest $zip)  $(Split-Path $zip -Leaf)") 'Portable ZIP SHA-256 and filename'
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        Assert-Check ($archive.Entries.Count -eq 1 -and $archive.Entries[0].FullName -ceq 'secret-vault.exe') 'ZIP contains only the application'
+    } finally {
+        $archive.Dispose()
+    }
+    $directory = Join-Path $scratch '免安装 Portable'
+    Expand-Archive -LiteralPath $zip -DestinationPath $directory
+    $portable = Join-Path $directory 'secret-vault.exe'
+    Assert-Check ((Get-Digest $portable) -eq $upgradedBinary) 'Portable executable matches installed application'
+    node scripts/windows/ui-smoke.mjs $portable portable $scratch
+    if ($LASTEXITCODE -ne 0) { throw 'Portable application could not open the existing vault' }
+    Assert-Check (!(Test-Path $uninstallKey) -and !(Test-Path $folder) -and
+        @(Get-ChildItem -LiteralPath $directory -Force).Count -eq 1) 'Portable run required no installation or adjacent vault'
+    $before = Get-Digest $database
+}
 Install-Package $setup $version
 Assert-Check ((Get-Digest $exe) -eq $upgradedBinary) 'Fresh installation matches the upgraded executable'
 Assert-Check ((Get-Digest $database) -eq $before) 'Reinstall preserved the database byte for byte'
