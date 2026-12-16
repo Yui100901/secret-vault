@@ -3,9 +3,10 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
-  rmSync, statSync, writeFileSync,
+  rmdirSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkApk, checkRunner, checkSigner, checkUpgrade } from './apk.mjs'
 
@@ -30,17 +31,44 @@ const credentials = {
 delete env.SV_ANDROID_STORE_PASSWORD
 delete env.SV_ANDROID_KEY_PASSWORD
 
-function run(bin, args, passwords = {}) {
-  const result = spawnSync(bin, args, { env: { ...env, ...passwords } })
+function run(bin, args, passwords = {}, cwd) {
+  const result = spawnSync(bin, args, { cwd, env: { ...env, ...passwords } })
   // Never echo child process errors, keystore paths, aliases or password values.
   if (result.status !== 0) throw new Error('Signing tool or package verification failed')
   return result.stdout
 }
 
+function discardStage(stage, files) {
+  // Delete only files created here. A forced recursive rm can silently skip
+  // Windows paths that cannot be represented in the active code page.
+  for (const name of files) {
+    try {
+      unlinkSync(join(stage, name))
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  rmdirSync(stage)
+}
+
+function metadata(apk) {
+  // Windows aapt cannot reliably decode non-ASCII command-line paths. Use an
+  // isolated working directory and an ASCII relative name even if TEMP is CJK.
+  const stage = process.platform === 'win32' && /[^\x20-\x7e]/.test(apk)
+    ? mkdtempSync(join(tmpdir(), 'sv-inspect-')) : undefined
+  try {
+    const name = stage ? 'input.apk' : apk
+    if (stage) copyFileSync(apk, join(stage, name))
+    const dump = args => run(sdk('aapt'), ['dump', ...args], {}, stage).toString()
+    return [dump(['badging', name]), dump(['xmltree', name, 'AndroidManifest.xml'])]
+  } finally {
+    if (stage) discardStage(stage, ['input.apk'])
+  }
+}
+
 function inspect(apk, baseline = false) {
   run(sdk('zipalign'), ['-c', '-P', '16', '4', apk])
-  const info = run(sdk('aapt'), ['dump', 'badging', apk]).toString()
-  const manifest = run(sdk('aapt'), ['dump', 'xmltree', apk, 'AndroidManifest.xml']).toString()
+  const [info, manifest] = metadata(apk)
   // Historical APKs may use an explicit versionCode. Compare to the trusted
   // release record, not the current checkout's counter or the download's name.
   const expected = baseline ? {
@@ -83,6 +111,7 @@ function sign(input) {
   if (existsSync(destination)) throw new Error('Stable output already exists')
   mkdirSync(folder, { recursive: true })
   const stage = mkdtempSync(join(folder, '.sign-'))
+  const name = `Secret-Vault-${version}-android-${abi}.apk`
   try {
     const unsigned = join(stage, 'unsigned.apk')
     copyFileSync(input, unsigned)
@@ -94,17 +123,16 @@ function sign(input) {
       '-alias', env.SV_ANDROID_ALIAS, '-storepass:env', 'SV_ANDROID_STORE_PASSWORD'],
     { SV_ANDROID_STORE_PASSWORD: credentials.SV_ANDROID_STORE_PASSWORD })
     if (digest(cert) !== fingerprint) throw new Error('Unexpected keystore identity')
-    const name = `Secret-Vault-${version}-android-${abi}.apk`
     const apk = join(stage, name)
     run(java('java'), [...signer, 'sign', '--ks', keystore, '--ks-key-alias', env.SV_ANDROID_ALIAS,
       '--ks-pass', 'env:SV_ANDROID_STORE_PASSWORD', '--key-pass', 'env:SV_ANDROID_KEY_PASSWORD',
       '--v4-signing-enabled', 'false', '--out', apk, unsigned], credentials)
-    rmSync(unsigned)
+    unlinkSync(unsigned)
     const hash = verify(apk)
     writeFileSync(apk + '.sha256', hash + '  ' + name + '\n', 'ascii')
     renameSync(stage, destination)
   } finally {
-    rmSync(stage, { recursive: true, force: true })
+    if (existsSync(stage)) discardStage(stage, ['unsigned.apk', name, name + '.sha256'])
   }
 }
 

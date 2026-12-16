@@ -32,6 +32,7 @@ internal class VaultDevice(
         var prompt: BiometricPrompt? = null
         var scanner: VaultScanner? = null
         var cameraGranted = false
+        var english = false
         var keyCreated = false // accessed only on the key executor
     }
 
@@ -78,6 +79,20 @@ internal class VaultDevice(
         val request = Request(ticket, action, PREFIX + id, input)
         active = request
         main.postDelayed(timeout, 60_000L)
+        try {
+            host.readEnglishPreference { english ->
+                if (!current(request)) return@readEnglishPreference
+                if (!foreground()) return@readEnglishPreference finish(request, LOCKED)
+                request.english = english
+                begin(request, id)
+            }
+        } catch (_: Exception) {
+            finish(request, UNAVAILABLE)
+        }
+    }
+
+    private fun begin(request: Request, id: String) {
+        val action = request.action
         if (action == SCAN) {
             if (ContextCompat.checkSelfPermission(host, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                 request.cameraGranted = true
@@ -111,7 +126,7 @@ internal class VaultDevice(
         if (!foreground() || !request.cameraGranted || request.scanner != null) return
         if (!current(request)) return
         try {
-            val scanner = VaultScanner(host) { state, result -> finish(request, state, result) }
+            val scanner = VaultScanner(host, request.english) { state, result -> finish(request, state, result) }
             request.scanner = scanner
             scanner.start()
         } catch (_: Exception) {
@@ -237,11 +252,11 @@ internal class VaultDevice(
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setTitle("Secret Vault")
             .setSubtitle(if (request.action == SEAL) {
-                if (host.chinese) "启用本机生物识别" else "Enable biometrics on this device"
+                if (request.english) "Enable biometrics on this device" else "启用本机生物识别"
             } else {
-                if (host.chinese) "验证本机生物识别" else "Verify your identity"
+                if (request.english) "Verify your identity" else "验证本机生物识别"
             })
-            .setNegativeButtonText(host.getString(android.R.string.cancel))
+            .setNegativeButtonText(if (request.english) "Cancel" else "取消")
             .build()
         prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }

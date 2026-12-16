@@ -7,7 +7,7 @@ export ANDROID_SERIAL=emulator-5554
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 image="system-images;android-35;google_apis;x86_64"
-sdkmanager "emulator" "$image"
+sdkmanager "emulator" "$image" "platforms;android-35"
 echo no | avdmanager create avd --name vault-ci --package "$image" --device pixel_5
 echo "hw.keyboard=yes" >> "$ANDROID_AVD_HOME/vault-ci.avd/config.ini"
 sudo chgrp "$(id -gn)" /dev/kvm
@@ -29,6 +29,15 @@ adb shell cmd connectivity airplane-mode enable
 adb install "$1"
 # Only synthetic fixtures cross platform boundaries. Never read a host vault.
 relay=$(mktemp -d "$RUNNER_TEMP/relay-XXXXXXXX")
+platform="$ANDROID_HOME/platforms/android-35"
+javac -encoding UTF-8 --release 8 -d "$relay" \
+  -cp "$platform/uiautomator.jar:$platform/android.jar:$platform/optional/android.test.base.jar" \
+  scripts/android/VerifyDisclosure.java
+"$ANDROID_HOME/build-tools/36.0.0/d8" --min-api 35 --lib "$platform/android.jar" \
+  --classpath "$platform/uiautomator.jar" --output "$relay/disclosure.jar" \
+  "$relay/qa/secretvault/VerifyDisclosure.class"
+adb push "$relay/disclosure.jar" /data/local/tmp/disclosure.jar
+adb shell chmod 444 /data/local/tmp/disclosure.jar
 SV_RELAY_OUT="$relay/DesktopVault.pvault" cargo test --locked -p vault-core --test platform linked_encrypted_relay -- --exact
 adb push "$relay/DesktopVault.pvault" /sdcard/Download/
 adb push crates/vault-core/tests/fixtures/csv/01-chromium.csv /sdcard/Download/BrowserAccounts.csv
