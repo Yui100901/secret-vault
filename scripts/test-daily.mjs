@@ -87,6 +87,34 @@ export async function testDaily(page) {
     if (n !== 200) await button('锁定密码本').click()
   }
   await search.clear()
+  await page.setViewportSize({width:1080, height:600})
+  const pane = page.locator('.detail-pane')
+  const selectRow = i => rows.nth(i).locator('.select-entry').click()
+  const scrollDetails = async () => {
+    await pane.evaluate(el => el.scrollTo(0, el.scrollHeight))
+    assert(await pane.evaluate(el => el.scrollTop > 100))
+  }
+  const expectTop = async name => {
+    await pane.getByRole('heading', {name, exact:true}).waitFor()
+    assert.equal(await pane.evaluate(el => el.scrollTop), 0)
+  }
+  await selectRow(9)
+  await scrollDetails()
+  await page.locator('.language-switch').click()
+  assert(await pane.evaluate(el => el.scrollTop > 100))
+  await page.locator('.language-switch').click()
+  await selectRow(10)
+  await expectTop('Site 10')
+  await scrollDetails()
+  await search.fill('contact-9@')
+  await expectTop('Site 9')
+  await scrollDetails()
+  await search.clear()
+  await expectTop('Site 10')
+  await page.setViewportSize({width:360, height:720})
+  await button('返回列表').click()
+  await rows.nth(10).locator('.select-entry[aria-current=true]').waitFor()
+  console.log('PASS new desktop details start at the top, same account retains scroll and mobile returns to its row')
   assert.deepEqual((await rows.locator('.select-entry span').allTextContents()).slice(0,3),
     ['密码', '密钥', '备用码 · 2 个'])
   for (const term of ['site 199', 'ALIAS-199', 'site-199.test', 'PERSON-199', 'contact-199@', '+1 202 555 0199']) {

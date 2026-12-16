@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
-    AppHandle, Emitter, Manager, Wry,
+    AppHandle, Manager, Wry,
 };
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -77,22 +77,6 @@ pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeFocused
             bridge.retry_clipboard(app);
         }
     }
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeBack(
-    _: *mut c_void,
-    _: *mut c_void,
-) -> u8 {
-    let Some(app) = APP.get() else { return 0 };
-    let Some(bridge) = app.try_state::<Bridge>() else {
-        return 0;
-    };
-    let open = bridge.session.try_lock().is_ok_and(|mut session| {
-        session.generation == bridge.current()
-            && session.vault.as_mut().is_ok_and(|v| v.status() == "open")
-    });
-    u8::from(open && app.emit("vault-back", ()).is_ok())
 }
 
 #[derive(Serialize)]

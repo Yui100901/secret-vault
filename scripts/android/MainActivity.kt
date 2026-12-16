@@ -13,11 +13,11 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
     private external fun nativeLock()
-    private external fun nativeBack(): Boolean
     private external fun nativeFocused()
 
     private val screenOff = object : BroadcastReceiver() {
@@ -43,15 +43,23 @@ class MainActivity : TauriActivity() {
             this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (!nativeBack()) moveTaskToBack(true)
-            }
-        })
     }
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        // A dialog can be open before a vault exists. Let the visible UI consume
+        // Back first, without waiting for or inferring UI state from a vault lock.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript(
+                    "document.dispatchEvent(new Event('vault-back', {bubbles:true, cancelable:true}))"
+                ) { unhandled ->
+                    if (unhandled != "false" && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        moveTaskToBack(true)
+                    }
+                }
+            }
+        })
         if (Build.VERSION.SDK_INT >= 26) {
             webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }

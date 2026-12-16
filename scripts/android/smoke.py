@@ -283,6 +283,12 @@ def csv_import():
 
 
 launch()
+press('从快照恢复整库')
+wait_ui('选择并验证快照')
+shell('input', 'keyevent', 'KEYCODE_BACK')
+nodes = wait_ui('创建并进入')
+assert not available(nodes, '选择并验证快照')
+print('PASS Android Back dismisses first-run snapshot restore without leaving setup')
 enter_vault(True)
 print('PASS Android offline creation in a fresh profile')
 shell('input', 'keyevent', 'KEYCODE_HOME')
@@ -294,6 +300,13 @@ shell('am', 'force-stop', APP)
 launch()
 enter_vault(False)
 print('PASS Android cold restart and unlock')
+press('导入账号')
+wait_ui('选择文件并导入')
+shell('input', 'keyevent', 'KEYCODE_BACK')
+wait_ui('我的账号')
+shell('input', 'keyevent', 'KEYCODE_BACK')
+enter_vault(False)
+print('PASS Android Back closes the import dialog, then locks from the account list')
 transfer()
 
 # Isolate each UI check. One failed control must not skip the remaining tests.

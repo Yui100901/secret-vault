@@ -116,7 +116,17 @@ export function Modal({ title, children, onClose, busy, large }: {
     const dialog = ref.current!
     dialog.showModal()
     dialog.querySelector<HTMLElement>('[data-initial]')?.focus()
-    return () => dialog.close()
+    function back(event: Event) {
+      // Nested controls such as the account picker get the first chance to close.
+      if (event.defaultPrevented || !dialog.open) return
+      event.preventDefault()
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+    }
+    window.addEventListener('vault-back', back)
+    return () => {
+      window.removeEventListener('vault-back', back)
+      dialog.close()
+    }
   }, [])
   return <dialog ref={ref} aria-labelledby={label} className={large ? 'wide' : ''}
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>

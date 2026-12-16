@@ -153,12 +153,15 @@ try {
           case 'prepareRestore': return 'verified-rollback'
           case 'reviewRestore':
             fixture.restoring = {version:r.version,permit:r.permit}
+            if (fixture.delayReview) await new Promise(resolve => { fixture.finishReview = resolve })
             return {token:'verified-snapshot',accounts:3}
           case 'confirmRestore':
             fixture.replaced=r.confirmed && r.token==='verified-snapshot'
             fixture.status='locked'
             return
-          case 'cancelRestore': return
+          case 'cancelRestore':
+            fixture.cancelledRestore = r.token
+            return
           case 'confirmImport':
             fixture.decision = r
             return {state,added:2,skipped:0}
@@ -181,10 +184,11 @@ try {
 
   const btn = (name) => page.getByRole('button', { name, exact: true })
   const master = page.locator('[name=master]')
-  const back = () =>
-    page.evaluate(() => {
-      window.vaultTest.handlers['vault-back']()
-    })
+  const back = async (handled = true) => {
+    const unhandled = await page.evaluate(() =>
+      document.dispatchEvent(new Event('vault-back', { bubbles: true, cancelable: true })))
+    assert.equal(unhandled, !handled, 'Android Back consumption')
+  }
   const nativeLock = () => page.evaluate(() => window.vaultTest.handlers['vault-locked']())
   const locked = () => page.getByRole('heading', { name: '解锁密码本' }).waitFor()
   const unlock = async () => {
@@ -197,6 +201,7 @@ try {
     assert(r[0] <= r[1], r.join('>'))
   }
   await locked()
+  await back(false)
   await unlock()
   await assertFit()
   for (const [width, height] of [
@@ -463,8 +468,8 @@ try {
   await testTotp(page)
   await testDaily(page)
   await testTransfer(page)
-  await testLanguages(page)
-  await testAuthorization(page)
+  await testLanguages(page, back)
+  await testAuthorization(page, back)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
