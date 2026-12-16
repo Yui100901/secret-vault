@@ -77,7 +77,7 @@ jobs:
         run: ./scripts/windows/test-user.ps1
       - name: Verify package set and record build identity
         run: node scripts/check-build.mjs windows
-      - name: Upload verified installer and SHA-256 only
+      - name: Upload verified installer, portable ZIP and checksums
         id: artifact
         uses: actions/upload-artifact@v7
         with:
@@ -85,6 +85,8 @@ jobs:
           path: |
             artifacts/windows/${{ steps.package.outputs.version }}/*-setup.exe
             artifacts/windows/${{ steps.package.outputs.version }}/*-setup.exe.sha256
+            artifacts/windows/${{ steps.package.outputs.version }}/*-portable.zip
+            artifacts/windows/${{ steps.package.outputs.version }}/*-portable.zip.sha256
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
@@ -93,9 +95,10 @@ jobs:
         run: |
           @"
           ## Secret Vault ${{ steps.package.outputs.version }} · Windows x64
-          [Download installer and checksum](${{ steps.artifact.outputs.artifact-url }})
+          [Download installer, portable ZIP and checksums](${{ steps.artifact.outputs.artifact-url }})
           - Unsigned NSIS installer for the current user (Windows 10 22H2 / Windows 11 x64)
           - Tested in a fresh standard user profile on Windows Server 2025
           - Installer SHA-256 ``${{ steps.package.outputs.sha256 }}``
+          - Portable ZIP SHA-256 ``${{ steps.package.outputs.portable_sha256 }}`` (unsigned app, WebView2 required)
           - Source ``${{ github.sha }}``
           "@ >> $env:GITHUB_STEP_SUMMARY

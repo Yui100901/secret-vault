@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packagePortable } from './portable.mjs'
 
 if (process.argv.slice(2).some(arg => !['--with-baseline'].includes(arg)) ||
     process.env.SV_SIGNING_APPROVED || process.env.SV_ANDROID_STORE_PASSWORD || process.env.SV_ANDROID_KEY_PASSWORD) {
@@ -50,14 +51,23 @@ if (process.argv.includes('--with-baseline')) {
 }
 
 const output = build(version)
-const name = 'Secret-Vault-' + version + '-windows-x64-setup.exe'
+const prefix = 'Secret-Vault-' + version + '-windows-x64'
 const destination = join(root, 'artifacts/windows', version)
 mkdirSync(destination, { recursive: true })
-const file = join(destination, name)
+const file = join(destination, prefix + '-setup.exe')
 copyFileSync(output, file)
-const hash = createHash('sha256').update(readFileSync(file)).digest('hex')
-writeFileSync(file + '.sha256', hash + '  ' + name + '\n', 'ascii')
-console.log('Installer:', file, '\nSHA-256:', hash)
+packagePortable(file, join(destination, prefix + '-portable.zip'))
+function checksum(suffix) {
+  const name = prefix + suffix
+  const path = join(destination, name)
+  const hash = createHash('sha256').update(readFileSync(path)).digest('hex')
+  writeFileSync(path + '.sha256', hash + '  ' + name + '\n', 'ascii')
+  console.log(name, 'SHA-256', hash)
+  return hash
+}
+const hash = checksum('-setup.exe')
+const portableHash = checksum('-portable.zip')
 if (process.env.GITHUB_OUTPUT) {
-  writeFileSync(process.env.GITHUB_OUTPUT, 'version=' + version + '\nsha256=' + hash + '\n', { flag: 'a' })
+  writeFileSync(process.env.GITHUB_OUTPUT,
+    `version=${version}\nsha256=${hash}\nportable_sha256=${portableHash}\n`, { flag: 'a' })
 }

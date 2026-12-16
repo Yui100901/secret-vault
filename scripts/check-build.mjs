@@ -41,7 +41,7 @@ if (values.previous !== undefined) {
 }
 if (platform) {
   const platforms = {
-    windows: ['windows-x64', ['-setup.exe'], 'unsigned'],
+    windows: ['windows-x64', ['-setup.exe', '-portable.zip'], 'unsigned'],
     linux: ['linux-amd64', ['.deb'], 'unsigned'],
     macos: ['macos-arm64', ['.app.zip', '.dmg'], 'ad hoc'],
     android: ['android-arm64-v8a', ['-test.apk'], 'temporary test key'],
@@ -50,17 +50,18 @@ if (platform) {
   const [suffix, extensions, signing] = platforms[platform]
   const name = 'Secret-Vault-' + version + '-' + suffix
   const files = extensions.map(ext => name + ext)
-  const manifest = (platform === 'macos' ? name : files[0]) + '.sha256'
+  const manifests = (platform === 'macos' ? [name] : files).map(file => file + '.sha256')
   const dir = join('artifacts', platform, version, platform === 'android' ? 'arm64-v8a' : '')
-  assert.deepEqual(readdirSync(dir).sort(), [...files, manifest].sort())
-  const expected = read(join(dir, manifest)).trim().split(/\r?\n/)
-  assert.equal(expected.length, files.length)
+  assert.deepEqual(readdirSync(dir).sort(), [...files, ...manifests].sort())
   lines.push('', '| Package | Bytes | SHA-256 | Signing mode |', '|---|---:|---|---|')
   for (const file of files) {
     const path = join(dir, file)
     const stat = lstatSync(path)
     assert(stat.isFile() && stat.size > 0)
     const hash = createHash('sha256').update(readFileSync(path)).digest('hex')
+    const manifest = platform === 'macos' ? manifests[0] : file + '.sha256'
+    const expected = read(join(dir, manifest)).trim().split(/\r?\n/)
+    assert.equal(expected.length, platform === 'macos' ? files.length : 1)
     assert(expected.includes(hash + '  ' + file), 'Manifest mismatch for ' + file)
     lines.push('| ' + file + ' | ' + stat.size + ' | `' + hash + '` | ' + signing + ' |')
   }
