@@ -491,7 +491,10 @@ export default function App() {
   const [error, setError] = useState<ErrorCode>()
   const [retry, setRetry] = useState(0)
   const locking = useRef(false)
+  // Invalidate callbacks synchronously. Keep the key in state as well so
+  // React cannot reuse the old Welcome if loading → locked is batched.
   const generation = useRef(0)
+  const [screenGeneration, setScreenGeneration] = useState(0)
 
   const failed = useCallback((e: unknown) => {
     setError(errorCode(e)); setStatus('error')
@@ -510,6 +513,7 @@ export default function App() {
     if (locking.current) return
     locking.current = true
     generation.current++
+    setScreenGeneration(generation.current)
     clearSensitiveInputs()
     setInitial(undefined)
     setStatus('loading')
@@ -532,7 +536,7 @@ export default function App() {
 
   if (initial) return <Vault initial={initial} lock={lock} importing={importing} />
   if (status === 'empty' || status === 'locked') {
-    const token = generation.current
+    const token = screenGeneration
     return <Welcome key={token} first={status === 'empty'} lock={lock} enrollment={enrollment} created={result => {
       if (token !== generation.current || locking.current) return
       setEnrollment(result)

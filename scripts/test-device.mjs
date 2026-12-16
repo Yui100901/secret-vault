@@ -71,6 +71,13 @@ export async function testDevice(page) {
       bridge.invoke = async (cmd, args) => {
         const r = args.request
         if (cmd !== 'vault') return original(cmd, args)
+        // Force lock and status to resolve in the same task, before React
+        // commits the intermediate loading screen. Cross-process fixture
+        // calls would yield a task and make this regression timing-dependent.
+        if (window.vaultTest.fastLock && (r.op === 'lock' || r.op === 'status')) {
+          window.vaultTest.fastLock.push(r.op)
+          return original(cmd, args)
+        }
         const response = await window.deviceFixture(r)
         if (response?.error) throw response.error
         if (r.op === 'unlockDevice') {
@@ -230,13 +237,18 @@ export async function testDevice(page) {
       }
     })
     f.observer.observe(document.body, {childList:true, subtree:true})
+    f.fastLock = []
     f.handlers['vault-locked']()
     f.deviceFinish()
   })
   await page.waitForFunction(() => !window.vaultTest.oldWelcome.isConnected)
   await page.locator('.verify-device:enabled').waitFor()
-  assert.deepEqual(calls.slice(beforeLock).map(c=>c.op).filter(op=>op!=='touch'),
-    ['lock','status','deviceStatus'])
+  assert.deepEqual(await page.evaluate(() => {
+    const calls = window.vaultTest.fastLock
+    delete window.vaultTest.fastLock
+    return calls
+  }), ['lock','status'])
+  assert.deepEqual(calls.slice(beforeLock).map(c=>c.op), ['deviceStatus'])
   assert.equal(await page.evaluate(() => {
     window.vaultTest.observer.disconnect()
     return window.vaultTest.flashes
