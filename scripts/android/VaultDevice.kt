@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Base64
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
@@ -114,7 +115,7 @@ internal class VaultDevice(
         }
         when (status()) {
             OK -> prepare(request)
-            NOT_ENROLLED -> finish(request, BLOCKED)
+            NOT_ENROLLED -> finish(request, KEY_INVALID)
             else -> finish(request, UNSUPPORTED)
         }
     }
@@ -178,7 +179,7 @@ internal class VaultDevice(
     // before the trial decryption and the Rust-side vault transaction succeed.
     private fun prepare(request: Request) {
         keys.execute {
-            val cipher = runCatching {
+            val prepared = runCatching {
                 val store = keyStore()
                 val aes = Cipher.getInstance("AES/GCM/NoPadding")
                 if (request.action == SEAL) {
@@ -189,16 +190,19 @@ internal class VaultDevice(
                 } else {
                     val sealed = Base64.decode(request.input, Base64.NO_WRAP)
                     check(sealed.size > IV_LENGTH + 16)
-                    val key = store.getKey(request.alias, null) as SecretKey
+                    val key = store.getKey(request.alias, null) as? SecretKey ?: return@runCatching null
                     aes.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, IV_LENGTH))
                 }
                 aes
-            }.getOrNull()
+            }
             main.post {
                 if (!current(request)) return@post
+                val cipher = prepared.getOrNull()
                 if (!foreground()) finish(request, LOCKED)
-                else if (cipher == null) finish(request, BLOCKED)
-                else try {
+                else if (cipher == null) {
+                    val invalid = prepared.isSuccess || prepared.exceptionOrNull() is KeyPermanentlyInvalidatedException
+                    finish(request, if (invalid) KEY_INVALID else UNAVAILABLE)
+                } else try {
                     prompt(request, cipher)
                 } catch (_: Exception) {
                     finish(request, UNAVAILABLE)
@@ -213,8 +217,10 @@ internal class VaultDevice(
                 val state = when (errorCode) {
                     BiometricPrompt.ERROR_CANCELED, BiometricPrompt.ERROR_USER_CANCELED,
                     BiometricPrompt.ERROR_TIMEOUT, BiometricPrompt.ERROR_NEGATIVE_BUTTON -> CANCELLED
-                    BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT,
-                    BiometricPrompt.ERROR_NO_BIOMETRICS -> BLOCKED
+                    // Neither lockout callback indicates a new fingerprint mismatch.
+                    BiometricPrompt.ERROR_LOCKOUT -> COOLDOWN
+                    BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> CREDENTIAL_REQUIRED
+                    BiometricPrompt.ERROR_NO_BIOMETRICS -> KEY_INVALID
                     else -> UNAVAILABLE
                 }
                 finish(request, state)
@@ -242,7 +248,7 @@ internal class VaultDevice(
                             cipher.doFinal(sealed, IV_LENGTH, sealed.size - IV_LENGTH)
                         }
                     }.getOrNull()
-                    main.post { finish(request, if (output == null) BLOCKED else OK, output) }
+                    main.post { finish(request, if (output == null) UNAVAILABLE else OK, output) }
                 }
             }
         }
@@ -268,10 +274,12 @@ internal class VaultDevice(
         const val CANCELLED = 3
         private const val LOCKED = 4
         private const val MISMATCH = 5
-        private const val BLOCKED = 6
+        private const val KEY_INVALID = 6
         private const val NOT_ENROLLED = 7
         private const val UNAVAILABLE = 8
         private const val EXPIRED = 9
+        private const val COOLDOWN = 10
+        private const val CREDENTIAL_REQUIRED = 11
         private const val SEAL = 1
         private const val OPEN = 2
         private const val SCAN = 3

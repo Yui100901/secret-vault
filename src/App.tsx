@@ -65,6 +65,9 @@ function Welcome({ first, open, lock, enrollment, created }: {
         if (code === 'DEVICE_BLOCKED' || current?.blocked) {
           setPasswordOnly(true)
           masterForm.current?.querySelector('input')?.focus()
+          // A first OS lockout can also require a master unlock. Show both
+          // recovery steps without turning a repeated cooldown into a block.
+          if (code === 'DEVICE_COOLDOWN' || code === 'DEVICE_CREDENTIAL_REQUIRED') throw e
           return
         }
         if (code === 'AUTH') throw new VaultError('DEVICE_AUTH')

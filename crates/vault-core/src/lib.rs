@@ -7,6 +7,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 pub enum Error {
     Auth,
     DeviceBlocked,
+    DeviceCooldown,
+    DeviceCredentialRequired,
+    DeviceKeyInvalid,
     UseRestore,
     UseImport,
     BadSnapshot,

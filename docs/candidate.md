@@ -1,15 +1,15 @@
 # 候选版本核对
 
-本轮开发版为 **v0.14.1**，用于测试主密码与可选快捷解锁、扫码添加动态码、跨设备迁移与恢复。正式版版本、设备签收人和发布日期尚未确定。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
+本轮开发版为 **v0.14.2**，用于测试主密码与可选快捷解锁、扫码添加动态码、跨设备迁移与恢复。正式版版本、设备签收人和发布日期尚未确定。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
 
 ## 确定同一份源码
 
-从干净检出执行以下检查。示例使用合入 #93 的 0.14.0 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
+从干净检出执行以下检查。示例使用合入 #98 的 0.14.1 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
 
 ```sh
 git status --porcelain
 git rev-parse HEAD 'HEAD^{tree}'
-node scripts/check-build.mjs --previous 3a08903cff316ae8e63dcf5ac890b010e3e9b8cc
+node scripts/check-build.mjs --previous 5ea9102af3a2bfa36ed1171c40e4f84dfaed8bb0
 node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs
 pnpm install --frozen-lockfile
 pnpm run check
@@ -25,7 +25,7 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 ```
 
 - 使用仓库指定的 Node.js 24、pnpm 11.25.0 和稳定版 Rust。`test:ui` 会先执行生产构建，再用 Chromium 测试模拟的原生命令。核心测试中忽略的 `installed_vault` 只在隔离的 Linux 和 macOS 安装任务中执行。
-- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.14.0 到 0.14.1 的 Android versionCode 应从 14000 递增为 14001，macOS 构建号从 14 递增为 15。安装任务还会检查实际 APK 和 APP。
+- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.14.1 到 0.14.2 的 Android versionCode 应从 14001 递增为 14002，macOS 构建号从 15 递增为 16。安装任务还会检查实际 APK 和 APP。
 - 将本轮拟发布平台安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
 - 逐项核对两套 Cargo 依赖与 pnpm 锁文件的安全公告，记录检查日期、来源、受影响版本、可达性、处置及复测。可在联网的审查环境执行 `pnpm audit`、`cargo audit` 和 `cargo audit --file src-tauri/Cargo.lock`。缺少公告数据时标记待验。独立复核见 [#63](https://github.com/Yui100901/secret-vault/issues/63) 和 [#65](https://github.com/Yui100901/secret-vault/issues/65)。
 

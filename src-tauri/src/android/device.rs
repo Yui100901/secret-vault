@@ -209,8 +209,10 @@ pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeDeviceR
         3 => Err(Error::Cancelled),
         4 => Err(Error::Locked),
         5 => Err(Error::Auth),
-        6 => Err(Error::DeviceBlocked),
+        6 => Err(Error::DeviceKeyInvalid),
         9 => Err(Error::Expired),
+        10 => Err(Error::DeviceCooldown),
+        11 => Err(Error::DeviceCredentialRequired),
         _ => Err(Error::Io),
     };
     let _ = request.reply.send(result);
