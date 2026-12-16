@@ -26,7 +26,7 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 - 使用仓库指定的 Node.js 24、pnpm 11.25.0 和稳定版 Rust。`test:ui` 会先执行生产构建，再用 Chromium 测试模拟的原生命令。核心测试中忽略的 `installed_vault` 只在隔离的 Linux 和 macOS 安装任务中执行。
 - `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.13.0 到 0.14.0 的 Android versionCode 应从 13000 递增为 14000，macOS 构建号从 13 递增为 14。安装任务还会检查实际 APK 和 APP。
-- 将四端安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
+- 将本轮拟发布平台安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
 - 逐项核对两套 Cargo 依赖与 pnpm 锁文件的安全公告，记录检查日期、来源、受影响版本、可达性、处置及复测。可在联网的审查环境执行 `pnpm audit`、`cargo audit` 和 `cargo audit --file src-tauri/Cargo.lock`。缺少公告数据时标记待验。独立复核见 [#63](https://github.com/Yui100901/secret-vault/issues/63) 和 [#65](https://github.com/Yui100901/secret-vault/issues/65)。
 
 ## 2026-12-15 依赖核对
@@ -47,9 +47,9 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 | 优先级 | 环境与运行时 | 待实测内容 |
 | --- | --- | --- |
-| 优先 | Windows 10 22H2 / 11 x64，WebView2 | 普通用户、缺失运行时、真实升级、锁屏、切换用户与睡眠 |
+| 优先 | Windows 10 22H2 / 11 x64，WebView2 | 未签名 EXE 与免安装 ZIP、标准用户、缺失运行时、真实升级、锁屏、切换用户与睡眠 |
 | 优先 | Android 7.0+ ARM64，系统 WebView | 同证书升级、文档选择器、后台、锁屏及与 Windows 双向迁移 |
 | 单独签收 | Ubuntu 24.04 amd64，WebKitGTK 4.1 | X11 与 Wayland 会话通知和多用户隔离 |
 | 单独签收 | macOS 12+ Apple Silicon，系统 WebKit | 公证下载、Finder 启动、锁屏及真实双向迁移 |
 
-Android 临时签名会变化。卸载会删除本地数据，先在应用外保存加密备份并在其他设备验证。只用虚构数据完成[隔离恢复演练](rollback-drill.md)。真实签名、设备验证、独立复核或恢复证据缺失时，保留该项待验。禁用真实密码库作为测试输入，公开记录中不附凭据、密文文件或屏幕内容。
+Android 临时签名会变化。卸载会删除本地数据，先在应用外保存加密备份并在其他设备验证。只用虚构数据完成[隔离恢复演练](rollback-drill.md)。目标平台分发核验、设备验证、独立复核或恢复证据缺失时，保留该项待验。禁用真实密码库作为测试输入，公开记录中不附凭据、密文文件或屏幕内容。

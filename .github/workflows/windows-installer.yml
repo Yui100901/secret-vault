@@ -77,6 +77,13 @@ jobs:
         run: ./scripts/windows/test-user.ps1
       - name: Verify package set and record build identity
         run: node scripts/check-build.mjs windows
+      - name: Check Windows distribution digests and unsigned executables
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+          EXE_HASH: ${{ steps.package.outputs.sha256 }}
+          ZIP_HASH: ${{ steps.package.outputs.portable_sha256 }}
+        run: ./scripts/windows/verify-unsigned.ps1 -Directory "artifacts/windows/$env:VERSION" -InstallerSha256 $env:EXE_HASH -PortableSha256 $env:ZIP_HASH
       - name: Upload verified installer, portable ZIP and checksums
         id: artifact
         uses: actions/upload-artifact@v7

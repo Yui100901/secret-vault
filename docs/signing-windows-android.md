@@ -1,8 +1,8 @@
-# Windows 与 Android 候选包签名
+# Windows 分发校验与 Android 候选包签名
 
-默认构建继续生成未签名的 Windows 安装包和临时签名的 Android 测试包。普通 PR 只运行模拟签名策略检查，不能访问正式签名身份。
+Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装版。Android ARM64 正式版本使用固定签名。普通 PR 构建无权访问正式签名身份，生成的临时签名 APK 只用于测试。
 
-## 签名前
+## Android 正式签名前
 
 1. 从已复核的候选提交无密钥构建。记录提交、文件树、运行链接、应用版本和待签原件的 SHA-256。单独复核来源与摘要，避免直接信任待签文件附带的清单。
 2. 在独立、受保护的发布环境使用同一提交的签名脚本。只有审批后才能访问签名密钥。不要在签名环境中安装依赖或执行构建。禁止输出环境变量、启用命令跟踪或缓存工作目录。
@@ -10,6 +10,20 @@
 4. 输出目录已有同版本时停止。只分发最终签名文件与重算的校验清单。记录公开的发布者或证书指纹、最终摘要、设备与实测结论。使用者需从可信渠道另行核对证书身份。
 
 ## Windows x64
+
+从 1.0 起每次发布均提供 `Secret-Vault-<版本>-windows-x64-setup.exe` 和 `Secret-Vault-<版本>-windows-x64-portable.zip`。二者均未签名，Windows 可能显示未知发布者。请从项目官方 Releases 页面下载。SHA-256 可以核对文件内容，不能代替发布者身份验证。
+
+1. 用 `pnpm run build:windows --with-baseline` 构建。标准用户任务核对安装、升级、卸载和重装，从 ZIP 解压唯一的主程序，比较安装后主程序的摘要，验证免安装方式能打开同一用户的库。测试基线不发布。
+2. 在可信的对应提交检查构建记录和两份文件的 SHA-256。用 PowerShell 7 在签收时、从草稿下载后、从公开 Release 下载后各执行一次下面的命令。两个参数来自已核准的构建记录，不能临时从下载目录计算后传入。
+3. 发布说明列明未签名状态、WebView2 依赖、用户数据位置和升级步骤，参见[Windows 安装](../README.md#windows-安装)。
+
+```powershell
+./scripts/windows/verify-unsigned.ps1 -Directory <下载目录> -InstallerSha256 <EXE摘要> -PortableSha256 <ZIP摘要>
+```
+
+### 备用的 Authenticode 验证工具
+
+以下工具只供单独的签名实验。当前 Windows 正式发行流程使用上面的双包检查，保留备用工具原有的签名校验要求。
 
 - 无密钥构建使用 `pnpm run build:windows --with-baseline`。将 `artifacts/windows/<版本>/*-setup.exe` 按原路径送到签名环境，保留测试用的 `baseline.exe` 在无密钥环境。
 - 发布账户在 `Cert:\CurrentUser\My` 中使用受保护的代码签名证书。指定完整的 `SV_WINDOWS_PUBLISHER` 证书 Subject、`SV_WINDOWS_CERT_SHA256` 和可信 RFC 3161 时间戳服务 `SV_WINDOWS_TIMESTAMP`。使用已安装 Windows SDK 的签名工具，在 PowerShell 7 执行 `./scripts/windows/sign.ps1`。输出位于 `artifacts/stable/windows/<版本>/`。

@@ -161,7 +161,7 @@ pnpm run build:desktop:debug
 
 在 Windows x64 上按上述步骤安装开发依赖并将 7-Zip 安装到默认位置后运行 `pnpm run build:windows`。构建使用 MSVC 目标和锁定的依赖，首次构建需要联网获取打包工具。输出位于 `artifacts/windows/<版本>/`，包括 NSIS 安装包、免安装 ZIP 和各自的 SHA-256 校验文件。发布新版本时同步更新 `package.json`、Tauri 配置、两份 Cargo 清单和对应锁文件，并递增 macOS 构建号。运行 `node scripts/check-build.mjs` 核对版本。四端 CI 在上传前分别核对本次文件清单和 SHA-256，并在任务摘要中记录提交、文件树、文件大小和签名模式。
 
-正式签名需在受保护的独立环境中进行，默认 CI 仅生成测试包。操作及验证方法见 [Windows 与 Android](docs/signing-windows-android.md)、[Linux](docs/linux.md) 和 [macOS](docs/macos.md)。跨平台自动化在 Linux 与 macOS 间分别往返迁移 v1 文件和包含第三方登录关联的 v2 文件。Android 15 模拟器经系统文档选择器验证 v2 往返。最终安装包的真实设备双向迁移另行验收。
+Windows 从 1.0 起每版同时提供未签名的 EXE 和 ZIP。Android 正式签名在受保护的独立环境中进行。操作及验证方法见 [Windows 与 Android](docs/signing-windows-android.md)、[Linux](docs/linux.md) 和 [macOS](docs/macos.md)。跨平台自动化在 Linux 与 macOS 间分别往返迁移 v1 文件和包含第三方登录关联的 v2 文件。Android 15 模拟器经系统文档选择器验证 v2 往返。最终安装包的真实设备双向迁移另行验收。
 
 工作流进入默认分支后，可在 **Actions → Windows installer → Run workflow** 选择分支手动构建。工作流使用一次性 Windows 环境，以同一份源码生成的 `0.0.0` 作为升级测试基线。安装版测试覆盖建库、重启解锁、升级、卸载重装、敏感操作重验、TOTP、原生文件选择器与加密迁移。只有测试通过才上传当前版本，测试基线和测试密码本不随包分发。
 
