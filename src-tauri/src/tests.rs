@@ -385,6 +385,75 @@ impl device::Provider for TestProvider<'_> {
 }
 
 #[test]
+fn biometric_cooldown_after_master_recovery_never_reblocks_or_unlocks() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("android-retry.sqlite");
+    let bridge = &test_bridge(&path);
+    let provider = TestProvider::default();
+    let master = Secret("synthetic test master".into());
+    let version = bridge.run(0, true, |v| v.create(&master))?.version;
+    device::enable(&provider, bridge, bridge.current(), &version, &master)?;
+    let epoch = bridge.current();
+    for expected in [Error::Auth, Error::Auth, Error::DeviceBlocked] {
+        provider.next_error.set(Some(Error::Auth));
+        assert_eq!(
+            device::unlock(&provider, bridge, epoch).err(),
+            Some(expected)
+        );
+    }
+    bridge.run(epoch, true, |v| v.unlock(&master))?;
+    bridge.revoke();
+    let reopened = test_bridge(&path);
+    for error in [
+        Error::DeviceCooldown,
+        Error::DeviceCredentialRequired,
+        Error::DeviceKeyInvalid,
+        Error::Cancelled,
+        Error::DeviceCooldown,
+    ] {
+        provider.next_error.set(Some(error));
+        assert_eq!(device::unlock(&provider, &reopened, 0).err(), Some(error));
+        assert_eq!(reopened.run(0, false, |v| Ok(v.status()))?, "locked");
+        assert_eq!(
+            reopened
+                .run(0, false, |v| v.device_binding())?
+                .unwrap()
+                .failures,
+            0
+        );
+    }
+    provider.next_error.set(Some(Error::Auth));
+    assert_eq!(
+        device::unlock(&provider, &reopened, 0).err(),
+        Some(Error::Auth)
+    );
+    assert_eq!(
+        reopened
+            .run(0, false, |v| v.device_binding())?
+            .unwrap()
+            .failures,
+        1
+    );
+    assert!(matches!(
+        device::unlock(&provider, &reopened, 0)?,
+        Reply::State(_)
+    ));
+    let epoch = reopened.revoke();
+    provider.next_error.set(Some(Error::DeviceCooldown));
+    assert_eq!(
+        device::unlock(&provider, &reopened, epoch).err(),
+        Some(Error::DeviceCooldown)
+    );
+    let before = provider.prompts.get();
+    assert_eq!(
+        device::unlock(&provider, &reopened, epoch).err(),
+        Some(Error::DeviceBlocked)
+    );
+    assert_eq!(provider.prompts.get(), before);
+    Ok(())
+}
+
+#[test]
 fn device_challenge_fallback_persists_and_late_results_never_unlock() -> Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("device.sqlite");

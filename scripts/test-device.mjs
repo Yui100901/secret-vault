@@ -53,6 +53,7 @@ export async function testDevice(page) {
       case 'unlockDevice':
         if (device.blocked || !device.enabled) return {error:'DEVICE_BLOCKED'}
         if (result === 'cancel') return {error:'CANCELLED'}
+        if (result.startsWith('DEVICE_')) return {error:result}
         if (result === 'fail') {
           device.blocked = ++device.failures >= 3
           return {error:device.blocked ? 'DEVICE_BLOCKED' : 'AUTH'}
@@ -170,6 +171,40 @@ export async function testDevice(page) {
   await unlock.waitFor()
   console.log('PASS canceled prompt, three failures, password-only mode across reload and recovery with the correct password')
 
+  device.platform = 'android'
+  await launch()
+  for (const [reason, help] of [
+    ['DEVICE_COOLDOWN', /temporarily locked biometrics/],
+    ['DEVICE_CREDENTIAL_REQUIRED', /Unlock your phone with its PIN/],
+    ['DEVICE_KEY_INVALID', /quick unlock key is no longer valid/],
+  ]) {
+    result = reason
+    await unlock.click()
+    await page.getByText(help).waitFor()
+    assert.equal(await blocked.count(), 0)
+    assert.equal(await unlock.isEnabled(), true)
+    assert.equal(device.failures, 0)
+    assert.equal(await page.locator('.sidebar').count(), 0)
+    await fits()
+  }
+  await page.reload()
+  await button('切换到简体中文').click()
+  result = 'DEVICE_COOLDOWN'
+  await unlock.click()
+  await page.getByText(/手机系统暂时锁定了生物识别/).waitFor()
+  await fits()
+  result = 'fail'
+  await unlock.click()
+  await page.getByText(/已连续失败 1 次/).waitFor()
+  await button('Switch to English').click()
+  await enter()
+  await button('Lock vault').click()
+  await unlock.waitFor()
+  assert.equal(device.failures, 0)
+  console.log('PASS Android system cooldown, phone credential, stale key and retry after master recovery in both languages')
+
+  device.platform = 'windows'
+  await launch()
   result = 'success'
   await unlock.click()
   await security()

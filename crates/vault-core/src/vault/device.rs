@@ -2,7 +2,10 @@
 //! secret using the local, user-presence protected device key. This secret
 //! opens only the daily capabilities. Master authentication remains independent.
 use super::*;
-use crate::{store::DeviceSlot, DeviceBinding};
+use crate::{
+    store::{DeviceFailure, DeviceSlot},
+    DeviceBinding,
+};
 
 impl Vault {
     /// Generate a unique platform key alias and a 256-bit wrapping secret.
@@ -48,6 +51,7 @@ impl Vault {
                 failures: 0,
             },
             daily_box,
+            master_reset: false,
         });
         self.commit(next, None, check)?;
         self.lock();
@@ -75,7 +79,7 @@ impl Vault {
         if self.status() != "locked" {
             return Err(Error::Conflict);
         }
-        self.store.device_failure(id, false)
+        self.store.device_failure(id, DeviceFailure::Mismatch)
     }
 
     /// Platform lockout forces the same persistent master-only gate.
@@ -83,7 +87,20 @@ impl Vault {
         if self.status() != "locked" {
             return Err(Error::Conflict);
         }
-        self.store.device_failure(id, true).map(|_| ())
+        self.store
+            .device_failure(id, DeviceFailure::Block)
+            .map(|_| ())
+    }
+
+    /// Require the master password on the first system lockout. A repeated
+    /// lockout after password recovery must still reject the current prompt.
+    pub fn report_biometric_lockout(&mut self, id: &str) -> Result<()> {
+        if self.status() != "locked" {
+            return Err(Error::Conflict);
+        }
+        self.store
+            .device_failure(id, DeviceFailure::BiometricLockout)
+            .map(|_| ())
     }
 
     pub fn unlock_device(&mut self, id: &str, secret: &str) -> Result<State> {
@@ -110,6 +127,6 @@ impl Vault {
                 }
                 Err(err) => return Err(err),
             };
-        self.start_session(snapshot, daily)
+        self.start_session(snapshot, daily, UnlockMethod::Device)
     }
 }

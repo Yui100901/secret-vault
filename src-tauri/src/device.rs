@@ -175,6 +175,12 @@ pub(super) fn unlock(provider: &impl Provider, bridge: &Bridge, epoch: u64) -> R
                 v.block_device(&binding.id)?;
                 Err(Error::DeviceBlocked)
             }
+            Err(e @ (Error::DeviceCooldown | Error::DeviceCredentialRequired)) => {
+                // An Android lockout always rejects this request. Repeated OS
+                // errors after a successful master unlock are not new failures.
+                v.report_biometric_lockout(&binding.id)?;
+                Err(e)
+            }
             Err(Error::Auth) => {
                 if v.record_device_failure(&binding.id)? {
                     Err(Error::DeviceBlocked)
