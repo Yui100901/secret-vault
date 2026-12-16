@@ -146,6 +146,27 @@ def copy_test_code():
     return finish
 
 
+def verified_view(title):
+    # A WebView accessibility dump waits for idle and may span the whole
+    # 15-second display grant. Only reauthenticate if the account is visibly
+    # masked again. Never extend the grant or retry a rejected password.
+    for attempt in range(2):
+        fill_and_submit('验证并查看', MASTER)
+        for _ in range(6):
+            nodes = snapshot()
+            if available(nodes, '隐藏' + title):
+                return nodes
+            if (available(nodes, '查看' + title) and not available(nodes, '取消')
+                    and not any(n['class'] == 'android.widget.EditText' for n in nodes)):
+                if not attempt:
+                    tap(available(nodes, '查看' + title))
+                break
+            time.sleep(0.25)
+        else:
+            break
+    raise RuntimeError('Missing verified field')
+
+
 def verify_secrets():
     nodes = wait_ui('取消收藏 示例邮箱')
     tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
@@ -159,8 +180,7 @@ def verify_secrets():
         press('查看' + title)
         fill_and_submit('验证并查看', 'WrongMasterTest')
         wait_ui('密码不正确或加密数据已损坏。')
-        fill_and_submit('验证并查看', MASTER)
-        nodes = wait_ui('隐藏' + title)
+        nodes = verified_view(title)
         assert any(expected in label(n) for n in nodes), 'Incorrect revealed fixture'
         tap(available(nodes, '复制' + title))
         nodes = wait_ui('隐藏' + title)
@@ -308,9 +328,15 @@ def quick_totp():
     tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
     shell('input', 'text', name)
     nodes = wait_ui('收藏 ' + name)
-    tap(next(n for n in nodes if label(n).startswith(name)))
+    # The search EditText also contains the exact account name. Anchor the
+    # click to the matching result row, below the search box.
+    row_y = center(available(nodes, '收藏 ' + name))[1]
+    result = min((n for n in nodes if n['class'] != 'android.widget.EditText'
+                  and label(n).startswith(name)), key=lambda n: abs(center(n)[1] - row_y))
+    tap(result)
     nodes = wait_ui('复制当前动态验证码')
     assert not available(nodes, '查看密码')
+    copy_test_code()
     print('PASS Android TOTP-only creation, live code, clipboard and cold restart')
 
 
