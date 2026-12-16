@@ -260,34 +260,47 @@ def json_roundtrip():
 
 def quick_totp():
     # The AVD has no camera. Check the scan affordance, then enter a public RFC seed.
-    name = 'QuickOTP89'
+    name = 'quickotp89'
     press('添加动态码 (TOTP / 2FA / MFA)')
     nodes = wait_ui('扫描二维码')
-    fields = [n for n in nodes if n['class'] == 'android.widget.EditText' and '搜索' not in label(n)]
+    fields = sorted((n for n in nodes if n['class'] == 'android.widget.EditText'
+                     and '搜索' not in label(n)), key=lambda n: center(n)[1])
     assert len(fields) == 2
-    tap(fields[0])
-    shell('input', 'text', 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
-    # The parameter preview moves the name input. Get the new bounds before tapping.
-    nodes = wait_ui('SHA1 · 6 位 · 30 秒')
-    tap(next(n for n in reversed(nodes) if n['class'] == 'android.widget.EditText'))
+
+    # Fill the name first. The preview changes the height of the dialog and
+    # WebView can expose its formatted parameters as multiple text nodes.
+    tap(fields[1])
     shell('input', 'text', name)
-    press('保存账号')
+    tap(fields[0])
+    shell('input', 'text', 'gezdgnbvgy3tqojqgezdgnbvgy3tqojq')
+    for _ in range(6):
+        nodes = wait_ui('保存账号')
+        save = available(nodes, '保存账号')
+        if save.get('enabled') == 'true':
+            break
+    else:
+        raise RuntimeError('TOTP-only form was not ready to save')
+    tap(save)
     nodes = wait_ui('查看TOTP 原始密钥')
-    assert available(nodes, name) and not available(nodes, '查看密码')
+    assert any(name in label(n) for n in nodes) and not available(nodes, '查看密码')
+    print('PASS Android manual Base32 and standalone account name')
     start = copy_test_code()
     press('返回列表')
     # Paste only this synthetic account's code in the empty local search field.
     # This verifies the actual clipboard write without logging the clipboard or UI.
     nodes = wait_ui('我的账号')
     tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
-    shell('input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V')
-    time.sleep(0.4)
-    if not available(snapshot(), '清空搜索'):
-        shell('input', 'keyevent', 'KEYCODE_PASTE')
-    nodes = wait_ui('清空搜索')
-    end = int(shell('date', '+%s'))
-    assert any(code in n.get('text', '') for n in nodes if n['class'] == 'android.widget.EditText'
-               for code in test_codes(start, end)), 'Incorrect copied TOTP'
+    for keys in [('keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V'), ('keyevent', 'KEYCODE_PASTE')]:
+        shell('input', *keys)
+        time.sleep(0.5)
+        nodes = snapshot()
+        end = int(shell('date', '+%s'))
+        if any(code in label(n) for n in nodes if n['class'] == 'android.widget.EditText'
+               for code in test_codes(start, end)):
+            break
+    else:
+        raise AssertionError('Incorrect copied TOTP')
+    print('PASS Android verified current TOTP and clipboard')
     shell('am', 'force-stop', APP)
     launch()
     enter_vault(False)
