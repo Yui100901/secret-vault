@@ -2,7 +2,7 @@
 // decryption, allowed fields, denied writes and the clipboard cleanup timer.
 import assert from 'node:assert/strict'
 
-export async function testAuthorization(page) {
+export async function testAuthorization(page, back) {
   const button = name => page.getByRole('button', { name, exact: true })
   const master = page.locator('[name=master]')
   const values = page.locator('[data-secret-output]')
@@ -127,7 +127,7 @@ export async function testAuthorization(page) {
   await master.fill('fixture-only')
   await button('验证并复制').click()
   await page.waitForFunction(() => !!window.vaultTest.finishCopy)
-  await page.evaluate(() => window.vaultTest.handlers['vault-back']())
+  await back()
   await page.locator('dialog').waitFor({ state: 'detached' })
   await page.evaluate(() => window.vaultTest.finishCopy())
   assert.equal(await page.locator('.toast').count(), 0)

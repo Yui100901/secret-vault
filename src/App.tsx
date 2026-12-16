@@ -193,12 +193,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
 
   useEffect(() => {
     function back(event: Event) {
-      if (event.defaultPrevented || picking.current) return
-      const dialog = document.querySelector('dialog[open]')
-      if (dialog) {
-        // Use the same cancellation rules as Escape, including busy dialogs.
-        dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
-      } else if (compact && details) {
+      if (event.defaultPrevented || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      if (picking.current) return
+      if (compact && details) {
         setDetails(false)
       } else if (query) {
         setQuery('')
@@ -441,18 +439,15 @@ export default function App() {
 
   useEffect(() => {
     let active = true
-    const subscriptions = [
-      listen('vault-locked', lock),
-      listen('vault-back', () => document.dispatchEvent(new Event('vault-back', { bubbles: true, cancelable: true }))),
-    ]
-    void Promise.all(subscriptions).then(() => {
+    const subscription = listen('vault-locked', lock)
+    void subscription.then(() => {
       if (active) void check()
     }).catch(() => {
       if (active) failed(new VaultError('EVENTS'))
     })
     return () => {
       active = false
-      for (const sub of subscriptions) void sub.then(stop => stop()).catch(() => {})
+      void subscription.then(stop => stop()).catch(() => {})
     }
   }, [check, failed, lock, retry])
 

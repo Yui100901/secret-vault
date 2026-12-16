@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Run against the same offline Tauri fixture as test-ui.mjs.
-export async function testLanguages(page) {
+export async function testLanguages(page, back) {
   const button = name => page.getByRole('button', { name, exact: true })
   const heading = name => page.getByRole('heading', { name, exact: true })
   const master = page.locator('[name=master]')
@@ -185,7 +185,30 @@ export async function testLanguages(page) {
   await button('Choose file and import').waitFor()
   await button('Cancel').click()
   await page.goto('http://tauri.localhost/?create')
+  await button('Restore from a snapshot').click()
+  await page.locator('dialog[open]').waitFor()
+  await back()
+  await page.locator('dialog').waitFor({state:'detached'})
+  await heading('Create your vault').waitFor()
+  await back(false)
   await button('切换到简体中文').click()
+  await button('从快照恢复整库').click()
+  await page.evaluate(() => { window.vaultTest.delayReview = true })
+  await page.locator('dialog [name=master]').fill('original-master')
+  await button('选择并验证快照').click()
+  await page.waitForFunction(() => !!window.vaultTest.finishReview)
+  await back()
+  assert.ok(await button('取消').isDisabled())
+  await page.evaluate(() => {
+    window.vaultTest.delayReview = false
+    window.vaultTest.finishReview()
+  })
+  await button('确认恢复').waitFor()
+  await back()
+  await page.waitForFunction(() => window.vaultTest.cancelledRestore === 'verified-snapshot')
+  await heading('创建个人密码本').waitFor()
+  await back(false)
+  console.log('PASS Android Back closes first-run restore, respects busy checks and cancels the reviewed snapshot')
   await button('从快照恢复整库').click()
   await page.locator('dialog [name=master]').fill('original-master')
   await button('选择并验证快照').click()
