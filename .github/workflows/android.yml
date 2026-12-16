@@ -74,7 +74,12 @@ jobs:
           git diff --exit-code -- src-tauri/Cargo.lock
       - name: Verify package set and record build identity
         if: matrix.target == 'aarch64'
-        run: node scripts/check-build.mjs android
+        env:
+          UNSIGNED_SHA256: ${{ steps.package.outputs.unsigned_hash }}
+        run: |
+          node scripts/check-build.mjs android
+          test "${#UNSIGNED_SHA256}" -eq 64
+          printf '%s  %s\n' "$UNSIGNED_SHA256" artifacts/signing-input/android/arm64-release-unsigned.apk | sha256sum -c -
       - name: Upload ARM64 test APK and SHA-256 only
         id: artifact
         if: matrix.target == 'aarch64'
@@ -87,6 +92,20 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           compression-level: 0
+      - name: Preserve only the ARM64 signing input for separate review
+        id: unsigned
+        if: >-
+          matrix.target == 'aarch64' &&
+          github.repository == 'Yui100901/secret-vault' &&
+          ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-unsigned-${{ github.sha }}
+          path: artifacts/signing-input/android/arm64-release-unsigned.apk
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
       - name: Record package details
         if: matrix.target == 'aarch64'
         run: |
@@ -94,6 +113,10 @@ jobs:
           echo '[Download test APK and SHA-256](${{ steps.artifact.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
           echo 'Temporary test signature. Export a backup before uninstalling or changing builds.' >> "$GITHUB_STEP_SUMMARY"
           echo 'APK SHA-256 `${{ steps.package.outputs.hash }}`' >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.unsigned.outcome }}" = success ]; then
+            echo '[Unsigned signing input · do not install or publish](${{ steps.unsigned.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Unsigned APK SHA-256 `${{ steps.package.outputs.unsigned_hash }}`' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Cache compiler dependencies
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
