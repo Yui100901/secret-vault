@@ -22,6 +22,8 @@ test('camera and biometric permissions are scoped to optional hardware, with no 
   }
   for (const value of ['camera', 'camera.autofocus', 'fingerprint']) {
     assert.throws(() => checkApk(info + `uses-feature: name='android.hardware.${value}'`, manifest, options))
+    assert.throws(() => checkApk(info + `  uses-feature: name='android.hardware.${value}'`, manifest, options))
+    assert.throws(() => checkApk(info + `  uses-implied-feature: name='android.hardware.${value}'`, manifest, options))
     assert.equal(checkApk(info + `uses-feature-not-required: name='android.hardware.${value}'`, manifest, options), 42)
   }
   assert.equal(checkApk(info, baselineManifest, { ...options, baseline: true }), 42)

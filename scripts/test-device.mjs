@@ -215,10 +215,32 @@ export async function testDevice(page) {
   await launch()
   await button('Unlock with Touch ID').click()
   await page.waitForFunction(() => !!window.vaultTest.deviceFinish)
-  await page.evaluate(() => window.vaultTest.handlers['vault-locked']())
-  await page.waitForFunction(() => document.querySelector('.verify-device:enabled'))
-  await page.evaluate(() => window.vaultTest.deviceFinish())
-  await page.waitForTimeout(100)
+  // Release a delayed success immediately after revocation. The old dialog
+  // must never open the vault, even before the new lock screen has mounted.
+  const beforeLock = calls.length
+  await page.evaluate(() => {
+    const f = window.vaultTest
+    f.oldWelcome = document.querySelector('.welcome')
+    f.flashes = 0
+    f.observer = new MutationObserver(entries => {
+      for (const entry of entries) {
+        for (const node of entry.addedNodes) {
+          if (node.matches?.('.shell') || node.querySelector?.('.shell')) f.flashes++
+        }
+      }
+    })
+    f.observer.observe(document.body, {childList:true, subtree:true})
+    f.handlers['vault-locked']()
+    f.deviceFinish()
+  })
+  await page.waitForFunction(() => !window.vaultTest.oldWelcome.isConnected)
+  await page.locator('.verify-device:enabled').waitFor()
+  assert.deepEqual(calls.slice(beforeLock).map(c=>c.op).filter(op=>op!=='touch'),
+    ['lock','status','deviceStatus'])
+  assert.equal(await page.evaluate(() => {
+    window.vaultTest.observer.disconnect()
+    return window.vaultTest.flashes
+  }), 0)
   assert.equal(await page.locator('.shell').count(), 0)
   await enter()
   await security()

@@ -19,7 +19,7 @@ export function checkApk(info, manifest, { identifier, version, android, abi, ba
       info.includes('application-debuggable') || !/android:allowBackup[^\n]*0x0\s*$/m.test(manifest) ||
       /android\.permission\.(INTERNET|MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA_|RECORD_AUDIO)/.test(manifest) ||
       (!baseline && ['CAMERA', 'USE_BIOMETRIC', 'USE_FINGERPRINT'].some(p => !manifest.includes('android.permission.' + p))) ||
-      /^uses-feature: name='android\.hardware\.(camera|fingerprint)/m.test(info)) {
+      /^[ \t]*uses-(?:implied-)?feature: name='android\.hardware\.(camera|fingerprint)/m.test(info)) {
     throw new Error('Unexpected APK metadata, backup policy or permissions')
   }
   return Number(pkg[2])
