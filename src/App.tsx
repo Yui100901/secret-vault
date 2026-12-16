@@ -238,7 +238,6 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     setQuery('')
     setSelected(id)
     setDetails(true)
-    document.querySelector('.detail-pane')?.scrollTo(0,0)
   }
   function commit(next: State, text: string, id?: string) {
     setState(next)
@@ -366,7 +365,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         </div>
         <footer className="side-note"><ShieldCheck size={15} />{t.autoLock}</footer>
       </section>
-      {showDetails && <section className="detail-pane" aria-label={t.details}>
+      {showDetails && <section key={account?.id} className="detail-pane" aria-label={t.details}>
         {account ? !panel && <AccountDetails account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
           favorite={favoriteIds.has(account.id)} onFavorite={() => toggle(account)} onBack={() => setDetails(false)}
           edit={() => setPanel('edit')} remove={() => setPanel('remove')} exportOne={() => setPanel('exportOne')}
