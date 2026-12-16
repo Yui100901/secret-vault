@@ -68,19 +68,29 @@ def press(title):
     tap(available(wait_ui(title), title))
 
 
+def form_fields(nodes):
+    return sorted((n for n in nodes if n['class'] == 'android.widget.EditText'
+                   and '搜索' not in label(n)), key=lambda n: center(n)[1])
+
+
+def fill_field(title, index, count, value):
+    # WebView focus, validation errors and the TOTP preview can move controls.
+    # Read fresh bounds and confirm the intended field before sending test data.
+    for _ in range(4):
+        fields = form_fields(wait_ui(title))
+        if len(fields) != count:
+            continue
+        if fields[index].get('focused') == 'true':
+            shell('input', 'text', value)
+            return
+        tap(fields[index])
+    raise RuntimeError('Unable to focus the requested form field')
+
+
 def fill_and_submit(title, *values):
-    nodes = wait_ui(title)
-    fields = [n for n in nodes if n['class'] == 'android.widget.EditText'
-              and n.get('password') == 'true']
-    if len(fields) != len(values):
-        # Some WebView versions do not expose the password property for HTML inputs.
-        fields = [n for n in nodes if n['class'] == 'android.widget.EditText' and
-                  '搜索' not in label(n)]
-    assert len(fields) == len(values), 'Unexpected field count on ' + title
-    for field, value in zip(fields, values):
-        tap(field)
-        shell('input', 'text', value)
-    tap(available(nodes, title))
+    for i, value in enumerate(values):
+        fill_field(title, i, len(values), value)
+    press(title)
 
 
 def enter_vault(first):
@@ -146,25 +156,12 @@ def copy_test_code():
     return finish
 
 
-def verified_view(title):
-    # A WebView accessibility dump waits for idle and may span the whole
-    # 15-second display grant. Only reauthenticate if the account is visibly
-    # masked again. Never extend the grant or retry a rejected password.
-    for attempt in range(2):
-        fill_and_submit('验证并查看', MASTER)
-        for _ in range(6):
-            nodes = snapshot()
-            if available(nodes, '隐藏' + title):
-                return nodes
-            if (available(nodes, '查看' + title) and not available(nodes, '取消')
-                    and not any(n['class'] == 'android.widget.EditText' for n in nodes)):
-                if not attempt:
-                    tap(available(nodes, '查看' + title))
-                break
-            time.sleep(0.25)
-        else:
-            break
-    raise RuntimeError('Missing verified field')
+def verify_disclosure(case):
+    fill_and_submit('验证并查看', MASTER)
+    result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
+                   '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
+    if 'OK (1 test)' not in result:
+        raise RuntimeError('Authorized view or one-click copy failed: ' + case)
 
 
 def verify_secrets():
@@ -173,19 +170,12 @@ def verify_secrets():
     copy_test_code()
     wait_ui('查看密码')
     print('PASS Android live TOTP and direct copy without a master prompt')
-    for title, expected in [
-            ('应用专用密钥', 'DEMO_KEY_NOT_REAL'),
-            ('TOTP 原始密钥', 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'),
-            ('备用码 · 2 个', '0012-0034')]:
+    for title, case in [('应用专用密钥', 'testKey'), ('TOTP 原始密钥', 'testSeed'),
+                        ('备用码 · 2 个', 'testCodes')]:
         press('查看' + title)
         fill_and_submit('验证并查看', 'WrongMasterTest')
         wait_ui('密码不正确或加密数据已损坏。')
-        nodes = verified_view(title)
-        assert any(expected in label(n) for n in nodes), 'Incorrect revealed fixture'
-        tap(available(nodes, '复制' + title))
-        nodes = wait_ui('隐藏' + title)
-        assert not available(nodes, '验证并复制')
-        tap(available(nodes, '隐藏' + title))
+        verify_disclosure(case)
         press('复制' + title)
         fill_and_submit('验证并复制', MASTER)
         wait_ui('查看' + title)
@@ -282,17 +272,9 @@ def quick_totp():
     # The AVD has no camera. Check the scan affordance, then enter a public RFC seed.
     name = 'quickotp89'
     press('添加动态码 (TOTP / 2FA / MFA)')
-    nodes = wait_ui('扫描二维码')
-    fields = sorted((n for n in nodes if n['class'] == 'android.widget.EditText'
-                     and '搜索' not in label(n)), key=lambda n: center(n)[1])
-    assert len(fields) == 2
-
-    # Fill the name first. The preview changes the height of the dialog and
-    # WebView can expose its formatted parameters as multiple text nodes.
-    tap(fields[1])
-    shell('input', 'text', name)
-    tap(fields[0])
-    shell('input', 'text', 'gezdgnbvgy3tqojqgezdgnbvgy3tqojq')
+    wait_ui('扫描二维码')
+    fill_field('保存账号', 1, 2, name)
+    fill_field('保存账号', 0, 2, 'gezdgnbvgy3tqojqgezdgnbvgy3tqojq')
     for _ in range(6):
         nodes = wait_ui('保存账号')
         save = available(nodes, '保存账号')
