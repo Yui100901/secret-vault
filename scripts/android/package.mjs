@@ -121,13 +121,21 @@ function build() {
   const info = dump('badging', apk)
   const manifest = dump('xmltree', apk, 'AndroidManifest.xml')
   const code = checkApk(info, manifest, { identifier, version, android, abi })
-  console.log('Unsigned APK for separate review', unsigned, 'versionCode', code, 'SHA-256',
-    createHash('sha256').update(readFileSync(unsigned)).digest('hex'))
+  const original = readFileSync(unsigned)
+  const unsignedHash = createHash('sha256').update(original).digest('hex')
+  console.log('Unsigned APK for separate review', unsigned, 'versionCode', code, 'SHA-256', unsignedHash)
   const hash = createHash('sha256').update(readFileSync(apk)).digest('hex')
   writeFileSync(apk + '.sha256', hash + '  ' + name + '\n', 'ascii')
   console.log('Verified test APK', name, 'SHA-256', hash)
   if (process.env.GITHUB_OUTPUT) {
     writeFileSync(process.env.GITHUB_OUTPUT, `name=${name}\napk=${apk}\nhash=${hash}\n`, { flag: 'a' })
+    if (!x86) {
+      // Keep the signing input out of both the test package and the signed output.
+      const dir = 'artifacts/signing-input/android'
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'arm64-release-unsigned.apk'), original, { flag: 'wx' })
+      writeFileSync(process.env.GITHUB_OUTPUT, `unsigned_hash=${unsignedHash}\n`, { flag: 'a' })
+    }
   }
 }
 
