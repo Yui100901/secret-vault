@@ -18,7 +18,7 @@ import androidx.lifecycle.Lifecycle
 class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
     internal val device = VaultDevice(this, ::nativeDeviceResult)
-    internal val chinese get() = resources.configuration.locales[0].language == "zh"
+    private var vaultView: WebView? = null
     private var pausedForSystemDialog = false
     private external fun nativeLock()
     private external fun nativeFocused()
@@ -30,6 +30,13 @@ class MainActivity : TauriActivity() {
         device.start(ticket, action, id, input)
     private fun vaultDeviceCancel(ticket: Long) = device.cancel(ticket)
     private fun vaultDeviceRemove(id: String) = device.remove(id)
+
+    // Match the live in-app selection, including when local storage is disabled.
+    // Never use arbitrary text from the WebView in an authentication prompt.
+    internal fun readEnglishPreference(done: (Boolean) -> Unit) {
+        val view = vaultView ?: return done(false)
+        view.evaluateJavascript("document.documentElement.lang === 'en'") { done(it == "true") }
+    }
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -59,6 +66,7 @@ class MainActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        vaultView = webView
         // A dialog can be open before a vault exists. Let the visible UI consume
         // Back first, without waiting for or inferring UI state from a vault lock.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -110,6 +118,7 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onDestroy() {
+        vaultView = null
         unregisterReceiver(screenOff)
         lockVault()
         super.onDestroy()

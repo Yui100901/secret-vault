@@ -24,6 +24,7 @@ import java.util.concurrent.Executors
 // Rust QR reader used for desktop cameras and screenshot imports.
 internal class VaultScanner(
     private val host: MainActivity,
+    private val english: Boolean,
     private val finish: (Int, ByteArray?) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -53,11 +54,11 @@ internal class VaultScanner(
                 textSize = 18f
                 gravity = Gravity.CENTER
                 setPadding(20, 48, 20, 20)
-                text = if (host.chinese) "将一个动态码二维码放入画面" else "Point at one authenticator QR code"
+                text = if (english) "Point at one authenticator QR code" else "将一个动态码二维码放入画面"
             })
             addView(view, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
             addView(Button(host).apply {
-                setText(android.R.string.cancel)
+                text = if (english) "Cancel" else "取消"
                 setOnClickListener { dialog.cancel() }
             }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = (host.resources.displayMetrics.density * 48).toInt()
