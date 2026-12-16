@@ -78,7 +78,7 @@ internal class DocumentPicker(private val host: MainActivity) {
     }
 
     fun start(invoke: Invoke, extension: String) {
-        if (pending != null || choosing || !host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+        if (pending != null || choosing || host.device.busy || !host.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
             host.screenLocked()
         ) {
             invoke.result("locked")

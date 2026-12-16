@@ -1,6 +1,6 @@
 //! SQLite sees only opaque envelopes, random identifiers and version metadata.
 use crate::{crypto::Header, Error, Result};
-use rusqlite::{params, Connection, ErrorCode, OpenFlags, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{collections::BTreeMap, path::Path};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -9,9 +9,33 @@ pub(crate) struct Row {
     pub data: Vec<u8>,
 }
 
+/// Native-only enrollment data. Only availability and lockout state may be
+/// projected to the UI. No serialization of the platform binding or key box.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceBinding {
+    /// Empty only for an unreadable and therefore blocked local enrollment.
+    /// Never pass such an alias to the platform.
+    pub id: String,
+    pub sealed: String,
+    pub failures: u8,
+}
+
+impl DeviceBinding {
+    pub fn blocked(&self) -> bool {
+        self.failures >= 3
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DeviceSlot {
+    pub binding: DeviceBinding,
+    pub daily_box: Vec<u8>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub header: Header,
+    pub device: Option<DeviceSlot>,
     pub layout: Row,
     pub entries: BTreeMap<[u8; 16], Row>,
 }
@@ -69,7 +93,7 @@ impl Store {
                 tx.execute_batch(include_str!("../sql/001_init.sql"))?;
                 tx.execute_batch(include_str!("../sql/002_layout.sql"))?;
             }
-            2 => {
+            2 | 3 => {
                 let check: String = tx.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
                 let valid: bool = tx.query_row(
                     "SELECT count(*)=3 FROM sqlite_schema WHERE type='table'
@@ -77,7 +101,16 @@ impl Store {
                     [],
                     |r| r.get(0),
                 )?;
-                if !valid || check != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+                let has_device_table = tx
+                    .prepare(
+                        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='vault_device'",
+                    )?
+                    .exists([])?;
+                if !valid
+                    || (version == 3) != has_device_table
+                    || check != "ok"
+                    || tx.prepare("PRAGMA foreign_key_check")?.exists([])?
+                {
                     return Err(Error::Corrupt);
                 }
             }
@@ -90,11 +123,49 @@ impl Store {
     }
 
     pub(crate) fn load(&self) -> Result<Option<Snapshot>> {
-        // A deferred read transaction keeps all three SELECTs on the same version.
+        // A deferred read transaction keeps all SELECTs on the same version.
         let tx = self.db.unchecked_transaction()?;
         let snapshot = read_snapshot(&tx)?;
         tx.commit()?;
         Ok(snapshot)
+    }
+
+    pub(crate) fn binding(&self) -> Result<Option<DeviceBinding>> {
+        let tx = self.db.unchecked_transaction()?;
+        let result = read_device(&tx)?.map(|device| device.binding);
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Check the credentials without loading every entry on each touch or TOTP tick.
+    pub(crate) fn credentials_current(&self, snapshot: &Snapshot) -> Result<bool> {
+        let tx = self.db.unchecked_transaction()?;
+        let valid = read_header(&tx)? == snapshot.header && read_device(&tx)? == snapshot.device;
+        tx.commit()?;
+        Ok(valid)
+    }
+
+    pub(crate) fn device_failure(&mut self, id: &str, block: bool) -> Result<bool> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let device = read_device(&tx)?
+            .filter(|d| d.binding.id == id)
+            .ok_or(Error::Conflict)?;
+        if device.binding.blocked() {
+            return Ok(true);
+        }
+        let failures = if block {
+            3
+        } else {
+            device.binding.failures + 1
+        };
+        one(tx.execute(
+            "UPDATE vault_device SET failures=?1 WHERE vault_slot=1 AND binding_id=?2",
+            params![failures, id],
+        )?)?;
+        tx.commit()?;
+        Ok(failures >= 3)
     }
 
     /// Full replacement is never allowed through the normal row update path.
@@ -155,18 +226,7 @@ impl Store {
     }
 }
 
-fn read_snapshot(db: &Connection) -> Result<Option<Snapshot>> {
-    let counts: (u64, u64, bool) = db.query_row(
-        "SELECT (SELECT count(*) FROM vault_header), (SELECT count(*) FROM vault_layout),
-                EXISTS (SELECT 1 FROM entries)",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    match counts {
-        (0, 0, false) => return Ok(None),
-        (1, 1, _) => {}
-        _ => return Err(Error::Corrupt),
-    }
+fn read_header(db: &Connection) -> Result<Header> {
     let header = db.query_row(
         "SELECT vault_id, salt, daily_box, reveal_box FROM vault_header
          WHERE slot=1 AND format_version=1 AND kdf_profile=1",
@@ -180,6 +240,69 @@ fn read_snapshot(db: &Connection) -> Result<Option<Snapshot>> {
             })
         },
     )?;
+    Ok(header)
+}
+
+fn read_device(db: &Connection) -> Result<Option<DeviceSlot>> {
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    match version {
+        2 => return Ok(None),
+        3 => (),
+        _ => return Err(Error::Corrupt),
+    }
+    Ok(db
+        .query_row(
+            "SELECT binding_id, sealed, daily_box, failures FROM vault_device WHERE vault_slot=1",
+            [],
+            |r| {
+                // Validate borrowed fields before allocating or forwarding any alias.
+                // Invalid enrollment can still be removed using the master password.
+                let id = r.get_ref(0)?.as_str().unwrap_or_default();
+                let sealed = r.get_ref(1)?.as_str().unwrap_or_default();
+                let daily_box = r.get_ref(2)?.as_blob().unwrap_or_default();
+                let failures = r.get_ref(3)?.as_i64().unwrap_or(-1);
+                if id.len() != 32
+                    || crate::records::key(id).is_err()
+                    || !(1..=4096).contains(&sealed.len())
+                    || !(0..=3).contains(&failures)
+                    || daily_box.len() != 168
+                {
+                    return Ok(DeviceSlot {
+                        binding: DeviceBinding {
+                            id: String::new(),
+                            sealed: String::new(),
+                            failures: 3,
+                        },
+                        daily_box: Vec::new(),
+                    });
+                }
+                Ok(DeviceSlot {
+                    binding: DeviceBinding {
+                        id: id.into(),
+                        sealed: sealed.into(),
+                        failures: failures as u8,
+                    },
+                    daily_box: daily_box.to_vec(),
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn read_snapshot(db: &Connection) -> Result<Option<Snapshot>> {
+    let counts: (u64, u64, bool) = db.query_row(
+        "SELECT (SELECT count(*) FROM vault_header), (SELECT count(*) FROM vault_layout),
+                EXISTS (SELECT 1 FROM entries)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    match counts {
+        (0, 0, false) => return Ok(None),
+        (1, 1, _) => {}
+        _ => return Err(Error::Corrupt),
+    }
+    let header = read_header(db)?;
+    let device = read_device(db)?;
     let encrypted = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
         Ok(Row {
             revision: r.get(0)?,
@@ -197,6 +320,7 @@ fn read_snapshot(db: &Connection) -> Result<Option<Snapshot>> {
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
     Ok(Some(Snapshot {
         header,
+        device,
         layout,
         entries,
     }))
@@ -233,7 +357,46 @@ fn insert_entry(db: &Connection, id: &[u8; 16], row: &Row) -> Result<()> {
     )?)
 }
 
+fn update_device(
+    db: &Connection,
+    old: Option<&DeviceSlot>,
+    new: Option<&DeviceSlot>,
+) -> Result<()> {
+    match (old, new) {
+        (None, Some(d)) => {
+            if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 2 {
+                db.execute_batch(include_str!("../sql/003_device.sql"))?;
+            }
+            one(db.execute(
+                "INSERT INTO vault_device(vault_slot, binding_id, sealed, daily_box, failures)
+                 VALUES (1, ?1, ?2, ?3, 0)",
+                params![d.binding.id, d.binding.sealed, d.daily_box],
+            )?)
+        }
+        (Some(_), None) => one(db.execute("DELETE FROM vault_device WHERE vault_slot=1", [])?),
+        // A successful unlock can clear consecutive failures for this binding only.
+        (Some(a), Some(b))
+            if a.binding.id == b.binding.id
+                && a.binding.sealed == b.binding.sealed
+                && a.daily_box == b.daily_box
+                && b.binding.failures == 0 =>
+        {
+            one(db.execute("UPDATE vault_device SET failures=0 WHERE vault_slot=1", [])?)
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+
 fn update(db: &Connection, old: &Snapshot, new: &Snapshot) -> Result<()> {
+    if old.device != new.device {
+        if old.layout != new.layout || old.entries != new.entries {
+            return Err(Error::Invalid);
+        }
+        update_device(db, old.device.as_ref(), new.device.as_ref())?;
+        if read_device(db)? != new.device {
+            return Err(Error::Corrupt);
+        }
+    }
     if old.header != new.header {
         let h = &new.header;
         if h.vault_id != old.header.vault_id
@@ -323,6 +486,7 @@ mod tests {
 
     fn empty() -> Snapshot {
         Snapshot {
+            device: None,
             header: Header {
                 vault_id: [1; 16],
                 salt: [2; 16],

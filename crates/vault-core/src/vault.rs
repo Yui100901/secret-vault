@@ -15,6 +15,7 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
+mod device;
 mod edit;
 mod provision;
 pub use provision::TotpReview;
@@ -175,6 +176,14 @@ impl Vault {
     }
     fn session(&mut self) -> Result<&mut Session> {
         self.expire();
+        // Another process can change credentials while this session is open.
+        // Revoke pending grants and the session before serving any data.
+        if let Some(active) = &self.active {
+            if !self.store.credentials_current(&active.snapshot)? {
+                self.lock();
+                return Err(Error::Locked);
+            }
+        }
         self.active.as_mut().ok_or(Error::Locked)
     }
     /// Activity is explicit. Timer-driven TOTP refreshes must not extend a session.
@@ -207,6 +216,7 @@ impl Vault {
         .seal_layout(1, &manual())?;
         let snapshot = Snapshot {
             header,
+            device: None,
             layout,
             entries: Default::default(),
         };
@@ -230,7 +240,11 @@ impl Vault {
         self.lock();
         let snapshot = self.store.load()?.ok_or(Error::Invalid)?;
         let daily = crypto::unlock(&snapshot.header, master)?;
-        let session = Session {
+        self.start_session(snapshot, daily)
+    }
+
+    fn start_session(&mut self, snapshot: Snapshot, daily: Daily) -> Result<State> {
+        let mut session = Session {
             pending: None,
             provision: None,
             restore_permit: None,
@@ -241,6 +255,27 @@ impl Vault {
             view: None,
         };
         let state = session.state(&session.snapshot)?;
+        // Reset only after every encrypted record has been authenticated.
+        // A concurrent lockout, revocation or vault replacement invalidates this attempt.
+        if session
+            .snapshot
+            .device
+            .as_ref()
+            .is_some_and(|d| !d.binding.id.is_empty() && d.binding.failures > 0)
+        {
+            let mut reset = session.snapshot.clone();
+            reset
+                .device
+                .as_mut()
+                .ok_or(Error::Corrupt)?
+                .binding
+                .failures = 0;
+            self.store
+                .commit_checked(Some(&session.snapshot), &reset, || Ok(()))?;
+            session.snapshot = reset;
+        } else if self.store.load()?.as_ref() != Some(&session.snapshot) {
+            return Err(Error::Conflict);
+        }
         self.active = Some(session);
         self.initialized = true;
         Ok(state)
@@ -305,6 +340,8 @@ impl Vault {
         check_password(new)?;
         let mut next = self.session()?.snapshot.clone();
         next.header = crypto::rewrap(&next.header, old, new)?;
+        // The old enrollment is bound to the old encrypted header.
+        next.device = None;
         check()?;
         self.commit(next, None, check)?;
         self.lock();

@@ -2,51 +2,124 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import {
   ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpFromLine, ArrowUpDown, CheckCircle2,
-  HardDrive, KeyRound, LockKeyhole, Plus, Search, ShieldCheck, Star, X,
+  HardDrive, KeyRound, LockKeyhole, Plus, Search, Settings, ShieldCheck, Star, X,
 } from 'lucide-react'
 import { api, errorCode, VaultError, type ErrorCode, type Account, type Mode, type State, type View } from './api'
 import { LanguageSwitch, useLanguage, type Messages } from './i18n'
 import { AccountDetails } from './AccountDetails'
-import { ChangeMaster, EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
+import { EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
 import { accountHint, accountName, Brand, clearSensitiveInputs, matchesAccount, MasterInput, Notice, takeValue, useAction } from './ui'
 import { Snapshots } from './Snapshots'
+import { QuickTotp, QuickTotpButton } from './QuickTotp'
+import { SecuritySettings, SetupDevice, UnlockDevice, useDeviceStatus } from './Security'
 import './styles.css'
+import './security.css'
 
-type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'master' | 'snapshots'
+type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'security' | 'snapshots' | 'quick'
 const IDLE_MS = 5 * 60 * 1000
 
-function Welcome({ first, open, lock }: { first: boolean; open: (state: State, importing:boolean) => void; lock:()=>void }) {
+type Enrollment = { enabled: boolean; importing: boolean }
+
+function Welcome({ first, open, lock, enrollment, created }: {
+  first: boolean
+  open: (state: State, importing: boolean) => void
+  lock: () => void
+  enrollment?: Enrollment
+  created: (result: Enrollment) => void
+}) {
   const [importing, setImporting] = useState(false)
   const [restore, setRestore] = useState(false)
+  const [enroll, setEnroll] = useState(false)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
+  const { device, refresh } = useDeviceStatus()
+  const [passwordOnly, setPasswordOnly] = useState(false)
+  const masterForm = useRef<HTMLFormElement>(null)
+  const devicePending = useRef(false)
+  const blocked = passwordOnly || device?.blocked
+  const enrolling = first && enroll && device?.availability === 'available'
   useEffect(() => {
+    function visibility() {
+      if (!document.hidden) return
+      clearSensitiveInputs()
+      if (devicePending.current) lock()
+    }
     window.addEventListener('blur', clearSensitiveInputs)
-    return () => window.removeEventListener('blur', clearSensitiveInputs)
-  }, [])
+    document.addEventListener('visibilitychange', visibility)
+    return () => {
+      window.removeEventListener('blur', clearSensitiveInputs)
+      document.removeEventListener('visibilitychange', visibility)
+    }
+  }, [lock])
+
+  function unlockDevice() {
+    if (!device?.enabled || blocked || device.availability !== 'available') return
+    clearSensitiveInputs()
+    void run(async () => {
+      devicePending.current = true
+      try {
+        open(await api.unlockDevice(), false)
+      } catch (e) {
+        const code = errorCode(e)
+        const current = await refresh()
+        if (code === 'DEVICE_BLOCKED' || current?.blocked) {
+          setPasswordOnly(true)
+          masterForm.current?.querySelector('input')?.focus()
+          return
+        }
+        if (code === 'AUTH') throw new VaultError('DEVICE_AUTH')
+        if (code === 'UNSUPPORTED') throw new VaultError('DEVICE_UNAVAILABLE')
+        throw e
+      } finally {
+        devicePending.current = false
+      }
+    })
+  }
   return <main className="center-screen">
     <section className="welcome">
       <div className="row between welcome-brand"><Brand /><LanguageSwitch /></div>
       <h1>{first ? t.createTitle : t.unlockTitle}</h1>
       <p className="muted">{first
         ? t.createHelp
-        : t.unlockHelp}</p>
+        : device?.enabled && !blocked && device.availability === 'available' ? t.unlockChoice : t.unlockHelp}</p>
       {first && importing && <p className="setup-help">{t.startHelp}</p>}
-      <form className="stack" autoComplete="off" onSubmit={e => {
+      {!first && enrollment && <p className="setup-help" role="status">
+        {enrollment.enabled ? t.deviceCreated : t.deviceSkipped}
+        {enrollment.importing && t.importAfterUnlock}
+      </p>}
+      {!first && (blocked
+        ? <p className="warning" role="alert">{t.errors.DEVICE_BLOCKED}</p>
+        : <UnlockDevice device={device} refresh={refresh} busy={busy} unlock={unlockDevice} />)}
+      <form ref={masterForm} className="stack" autoComplete="off" onSubmit={e => {
         e.preventDefault()
         const master = takeValue(e.currentTarget, 'master')
         const confirmation = takeValue(e.currentTarget, 'confirm')
         void run(async () => {
           if (first && Array.from(master).length < 8) throw new VaultError('SHORT_MASTER')
           if (first && master !== confirmation) throw new VaultError('MASTER_MISMATCH')
-          open(first ? await api.create(master) : await api.unlock(master), importing)
+          const state = first ? await api.create(master) : await api.unlock(master)
+          if (!enrolling) { open(state, importing); return }
+          // Creation succeeded. Optional enrollment must never send the user
+          // back to the create form or keep a password for future retries.
+          if (!masterForm.current) return
+          if (document.hidden) { lock(); return }
+          devicePending.current = true
+          try {
+            await api.enableDevice(state.version, master)
+            created({ enabled: true, importing })
+          } catch {
+            created({ enabled: false, importing })
+          } finally {
+            devicePending.current = false
+          }
         })
       }}>
         <MasterInput first={first} label={first ? t.setMaster : t.master} />
         {first && <MasterInput first name="confirm" label={t.confirmMaster} />}
+        {first && <SetupDevice device={device} refresh={refresh} busy={busy} enabled={enroll} setEnabled={setEnroll} />}
         <Notice code={error} />
         <button className="primary" disabled={busy}><LockKeyhole size={17} />
-          {busy ? t.working : first ? importing ? t.createImport : t.create : t.unlock}
+          {busy ? t.working : enrolling ? t.createEnroll : first ? importing ? t.createImport : t.create : t.unlock}
         </button>
       </form>
       {first && <div className="setup-paths">
@@ -241,10 +314,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     setState(next)
     setPanel(undefined)
     notify(text)
-    if (panel === 'new' || panel === 'edit') {
+    if (panel === 'new' || panel === 'quick' || panel === 'edit') {
       const newId = id ?? next.layout.allIds.find(k => !layout.allIds.includes(k))
       setQuery('')
-      if (panel === 'new') setView('all')
+      if (panel === 'new' || panel === 'quick') setView('all')
       setSelected(newId)
       setDetails(true)
     } else {
@@ -257,6 +330,15 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   }
   const close = () => setPanel(undefined)
   const dialogs = { cancel: close, commit, version:state.version }
+  function coverQr(open: boolean) {
+    if (open) {
+      document.querySelectorAll<HTMLInputElement>('dialog [name=master], dialog [name=previewMaster]')
+        .forEach(field => { field.value = '' })
+    }
+    picking.current = pickingQr.current = open
+    if (!open && document.hidden) lock()
+    else setObscured(open)
+  }
   function switchView(nextView: View) {
     setView(nextView)
     setDetails(false)
@@ -296,8 +378,8 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
           onClick={() => setPanel('export')}><ArrowDownToLine size={17} /><span>{t.export}</span></button>
         <button className="ghost" title={t.snapshots} aria-label={t.snapshots} disabled={busy}
           onClick={() => setPanel('snapshots')}><HardDrive size={17} /><span>{t.backupShort}</span></button>
-        <button className="ghost" title={t.changeMaster} aria-label={t.changeMaster} disabled={busy}
-          onClick={() => setPanel('master')}><KeyRound size={17} /><span>{t.changeMaster}</span></button>
+        <button className="ghost" title={t.securitySettings} aria-label={t.securitySettings} disabled={busy}
+          onClick={() => setPanel('security')}><Settings size={17} /><span>{t.settings}</span></button>
         <button aria-label={t.lockVault} title={t.lockVault} onClick={lock}><LockKeyhole size={16} /><span>{t.lock}</span></button>
       </div>
     </header>
@@ -307,7 +389,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         <div className="list-head">
           <div className="row between">
             <h2>{t.myAccounts}</h2>
-            <button className="primary" disabled={busy} onClick={() => setPanel('new')}><Plus size={16} />{t.new}</button>
+            <div className="row">
+              <QuickTotpButton disabled={busy} onClick={() => setPanel('quick')} />
+              <button className="primary" disabled={busy} onClick={() => setPanel('new')}><Plus size={16} />{t.new}</button>
+            </div>
           </div>
           <div className="search">
             <Search size={17} />
@@ -382,18 +467,11 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         picking.current = value
         if (!value && document.hidden) lock()
       }} />}
-    {panel === 'master' && <ChangeMaster version={state.version} cancel={close} lock={lock} />}
+    {panel === 'security' && <SecuritySettings version={state.version} cancel={close} lock={lock} />}
+    {panel === 'quick' && <QuickTotp {...dialogs} picking={coverQr} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs}
       key={panel === 'edit' ? account?.id : 'new'} accounts={state.entries} account={panel === 'edit' ? account : undefined}
-      picking={open => {
-        if (open) {
-          document.querySelectorAll<HTMLInputElement>('dialog [name=master], dialog [name=previewMaster]')
-            .forEach(field => { field.value = '' })
-        }
-        picking.current = pickingQr.current = open
-        if (!open && document.hidden) lock()
-        else setObscured(open)
-      }} />}
+      picking={coverQr} />}
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
     {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs} accounts={state.entries}
       exporting={panel !== 'import'} account={panel === 'exportOne' ? account : undefined}
@@ -408,6 +486,7 @@ export default function App() {
   const { t } = useLanguage()
   const [status, setStatus] = useState<'loading' | 'empty' | 'locked' | 'error'>('loading')
   const [initial, setInitial] = useState<State>()
+  const [enrollment, setEnrollment] = useState<Enrollment>()
   const [importing, setImporting] = useState(false)
   const [error, setError] = useState<ErrorCode>()
   const [retry, setRetry] = useState(0)
@@ -454,10 +533,16 @@ export default function App() {
   if (initial) return <Vault initial={initial} lock={lock} importing={importing} />
   if (status === 'empty' || status === 'locked') {
     const token = generation.current
-    return <Welcome first={status === 'empty'} lock={lock} open={(state, importing) => {
+    return <Welcome key={token} first={status === 'empty'} lock={lock} enrollment={enrollment} created={result => {
       if (token !== generation.current || locking.current) return
-      if (document.hidden) lock()
-      else { setImporting(importing); setInitial(state) }
+      setEnrollment(result)
+      lock()
+    }} open={(state, importing) => {
+      if (token !== generation.current || locking.current) return
+      if (document.hidden) { lock(); return }
+      setImporting(enrollment?.importing ?? importing)
+      setEnrollment(undefined)
+      setInitial(state)
     }} />
   }
   return <main className="center-screen">

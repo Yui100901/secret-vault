@@ -2,13 +2,18 @@
 #[cfg(target_os = "android")]
 mod android;
 mod browser;
+mod device;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod mac_device;
 #[cfg(target_os = "macos")]
 mod macos;
 mod qr;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+mod windows_device;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -60,6 +65,16 @@ impl Drop for Secret {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Status,
+    DeviceStatus,
+    UnlockDevice {},
+    EnableDevice {
+        version: String,
+        master: Secret,
+    },
+    DisableDevice {
+        version: String,
+        master: Secret,
+    },
     Create {
         master: Secret,
     },
@@ -81,6 +96,18 @@ enum Request {
     ScanTotp {
         version: String,
         id: Option<String>,
+    },
+    PrepareCamera {
+        version: String,
+    },
+    ScanCamera {
+        version: String,
+    },
+    ScanFrame {
+        version: String,
+        width: u32,
+        height: u32,
+        luma: Secret,
     },
     DismissTotp {
         token: String,
@@ -181,6 +208,7 @@ enum Request {
 enum Reply {
     Status(&'static str),
     State(State),
+    Device(device::Status),
     Revealed(vault_core::ViewGrant),
     Code(Code),
     TotpReview(vault_core::TotpReview),
@@ -239,6 +267,7 @@ struct Bridge {
     issued: AtomicU64,
     clipboard: Mutex<Option<PendingClear>>,
     file_operation: Mutex<()>,
+    camera_permit: Mutex<Option<(u64, Instant)>>,
     closing: AtomicBool,
 }
 
@@ -288,12 +317,25 @@ impl Bridge {
             issued: AtomicU64::new(0),
             clipboard: Mutex::new(None),
             file_operation: Mutex::new(()),
+            camera_permit: Mutex::new(None),
             closing: AtomicBool::new(false),
         }
     }
 
     fn current(&self) -> u64 {
         self.epoch.load(Ordering::SeqCst)
+    }
+
+    // A permission callback may run on the UI thread. Never block it on
+    // the vault. Only a recent scan request in the same session may proceed.
+    fn take_camera_permission(&self) -> bool {
+        self.camera_permit
+            .try_lock()
+            .ok()
+            .and_then(|mut p| p.take())
+            .is_some_and(|(epoch, started)| {
+                self.check(epoch).is_ok() && started.elapsed() < Duration::from_secs(5)
+            })
     }
 
     fn revoke(&self) -> u64 {
@@ -304,6 +346,7 @@ impl Bridge {
     fn lock_now(&self, app: &AppHandle) {
         use tauri::Emitter;
         let epoch = self.revoke();
+        device::cancel(app);
         if let Ok(mut session) = self.session.try_lock() {
             if let Ok(vault) = &mut session.vault {
                 vault.lock();
@@ -391,6 +434,11 @@ impl Bridge {
     fn file_guard(&self, request: &Request) -> Result<Option<std::sync::MutexGuard<'_, ()>>> {
         match request {
             Request::ScanTotp { .. }
+            | Request::ScanCamera { .. }
+            | Request::ScanFrame { .. }
+            | Request::UnlockDevice {}
+            | Request::EnableDevice { .. }
+            | Request::DisableDevice { .. }
             | Request::ImportFile { .. }
             | Request::ExportFile { .. }
             | Request::Snapshot { .. }
@@ -655,6 +703,13 @@ fn save_snapshot(
     }
 }
 
+fn review_camera(bridge: &Bridge, epoch: u64, version: &str, input: &str) -> Result<Reply> {
+    bridge.run(epoch, false, |v| {
+        v.require_version(version)?;
+        v.review_totp(None, input, true).map(Reply::TotpReview)
+    })
+}
+
 fn dispatch(
     app: &AppHandle,
     bridge: &Bridge,
@@ -664,6 +719,63 @@ fn dispatch(
 ) -> Result<Reply> {
     let _file_guard = bridge.file_guard(&request)?;
     let request = match request {
+        Request::DeviceStatus => return device::status(app, bridge, epoch),
+        Request::UnlockDevice {} => return device::unlock(app, bridge, epoch),
+        Request::EnableDevice { version, master } => {
+            let reply = device::enable(app, bridge, epoch, &version, &master)?;
+            bridge.clear_clipboard(app, true);
+            return Ok(reply);
+        }
+        Request::DisableDevice { version, master } => {
+            let reply = device::revoke_after(app, bridge, epoch, |v| {
+                v.disable_device(&version, &master, || bridge.check(epoch))
+            })?;
+            bridge.clear_clipboard(app, true);
+            return Ok(reply);
+        }
+        Request::ChangeMaster {
+            version,
+            master,
+            password,
+        } => {
+            let reply = device::revoke_after(app, bridge, epoch, |v| {
+                v.require_version(&version)?;
+                v.change_master_checked(&master, &password, || bridge.check(epoch))
+            })?;
+            bridge.clear_clipboard(app, true);
+            return Ok(reply);
+        }
+        Request::ConfirmRestore { token, confirmed } => {
+            let reply = device::revoke_after(app, bridge, epoch, |v| {
+                v.confirm_restore(&token, confirmed, || bridge.check(epoch))
+            })?;
+            bridge.clear_clipboard(app, true);
+            return Ok(reply);
+        }
+        Request::ScanCamera { version } => {
+            bridge.require_version(epoch, &version)?;
+            #[cfg(target_os = "android")]
+            {
+                let payload = android::scan_camera(app)?;
+                return review_camera(bridge, epoch, &version, &payload);
+            }
+            #[cfg(not(target_os = "android"))]
+            return Err(Error::Unsupported);
+        }
+        Request::ScanFrame {
+            version,
+            width,
+            height,
+            luma,
+        } => {
+            bridge.require_open(epoch)?;
+            let Some(bytes) = qr::frame(width, height, &luma)? else {
+                bridge.check(epoch)?;
+                return Ok(Reply::Done);
+            };
+            let input = std::str::from_utf8(&bytes).map_err(|_| Error::Invalid)?;
+            return review_camera(bridge, epoch, &version, input);
+        }
         Request::ScanTotp { version, id } => {
             bridge.require_version(epoch, &version)?;
             #[cfg(target_os = "android")]
@@ -779,39 +891,24 @@ fn dispatch(
         }
         other => other,
     };
-    let transition = matches!(
-        request,
-        Request::Unlock { .. }
-            | Request::Create { .. }
-            | Request::ChangeMaster { .. }
-            | Request::ConfirmRestore { .. }
-    );
+    let transition = matches!(request, Request::Unlock { .. } | Request::Create { .. });
     let write = |text: &str| app.clipboard().write_secret(text).map_err(|_| Error::Io);
     bridge.run(epoch, transition, |v| match request {
         Request::Status => Ok(Reply::Status(v.status())),
+        Request::PrepareCamera { version } => {
+            if cfg!(target_os = "android") {
+                return Err(Error::Unsupported);
+            }
+            v.require_version(&version)?;
+            *bridge.camera_permit.lock().map_err(|_| Error::Io)? = Some((epoch, Instant::now()));
+            Ok(Reply::Done)
+        }
         Request::Create { master } => v
             .create_checked(&master, || bridge.check(epoch))
             .map(Reply::State),
         Request::Unlock { master } => v.unlock(&master).map(Reply::State),
-        Request::ChangeMaster {
-            version,
-            master,
-            password,
-        } => {
-            v.require_version(&version)?;
-            v.change_master_checked(&master, &password, || bridge.check(epoch))?;
-            drop((master, password));
-            v.lock();
-            bridge.clear_clipboard(app, true);
-            Ok(Reply::Done)
-        }
         Request::CancelRestore { token } => {
             v.cancel_restore(&token);
-            Ok(Reply::Done)
-        }
-        Request::ConfirmRestore { token, confirmed } => {
-            v.confirm_restore(&token, confirmed, || bridge.check(epoch))?;
-            bridge.clear_clipboard(app, true);
             Ok(Reply::Done)
         }
         Request::ConfirmImport {
@@ -920,6 +1017,14 @@ fn dispatch(
             bridge.copy(epoch, v, ticket, |v| v.totp(&id).map(|c| c.code), write)
         }
         Request::OpenWebsite { .. }
+        | Request::DeviceStatus
+        | Request::UnlockDevice {}
+        | Request::EnableDevice { .. }
+        | Request::DisableDevice { .. }
+        | Request::ChangeMaster { .. }
+        | Request::ConfirmRestore { .. }
+        | Request::ScanFrame { .. }
+        | Request::ScanCamera { .. }
         | Request::PrepareRestore { .. }
         | Request::ReviewRestore { .. }
         | Request::Snapshot { .. }
@@ -949,7 +1054,9 @@ async fn vault(app: AppHandle, webview: tauri::Webview, request: Request) -> Res
         bridge.view_epoch.load(Ordering::SeqCst)
     };
     let epoch = if matches!(request, Request::Lock) {
-        bridge.revoke()
+        let epoch = bridge.revoke();
+        device::cancel(&app);
+        epoch
     } else {
         bridge.current()
     };
@@ -962,7 +1069,24 @@ async fn vault(app: AppHandle, webview: tauri::Webview, request: Request) -> Res
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().on_permission_request(|webview, kind| {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        if cfg!(target_os = "android")
+            || webview.label() != "main"
+            || !matches!(kind, PermissionKind::Camera)
+            || !webview
+                .try_state::<Bridge>()
+                .is_some_and(|b| b.take_camera_permission())
+        {
+            return PermissionResponse::Deny;
+        }
+        if cfg!(target_os = "linux") {
+            // WebKitGTK delegates the permission decision to the embedding app.
+            PermissionResponse::Allow
+        } else {
+            PermissionResponse::Default
+        }
+    });
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     let result = builder
@@ -1009,6 +1133,7 @@ pub fn run() {
             let lock = lock || matches!(event, WindowEvent::Suspended);
             if lock {
                 bridge.revoke();
+                device::cancel(window.app_handle());
                 if let Ok(mut session) = bridge.session.try_lock() {
                     if let Ok(vault) = &mut session.vault {
                         vault.lock();

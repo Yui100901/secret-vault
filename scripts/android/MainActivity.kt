@@ -17,8 +17,19 @@ import androidx.lifecycle.Lifecycle
 
 class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
+    internal val device = VaultDevice(this, ::nativeDeviceResult)
+    internal val chinese get() = resources.configuration.locales[0].language == "zh"
+    private var pausedForSystemDialog = false
     private external fun nativeLock()
     private external fun nativeFocused()
+    private external fun nativeDeviceResult(ticket: Long, status: Int, output: ByteArray?)
+
+    // Called directly by Rust on the activity thread. No Javascript interface.
+    private fun vaultDeviceStatus() = device.status()
+    private fun vaultDeviceStart(ticket: Long, action: Int, id: String, input: ByteArray) =
+        device.start(ticket, action, id, input)
+    private fun vaultDeviceCancel(ticket: Long) = device.cancel(ticket)
+    private fun vaultDeviceRemove(id: String) = device.remove(id)
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -29,6 +40,7 @@ class MainActivity : TauriActivity() {
     internal fun lockVault() {
         nativeLock()
         documents.cancel()
+        device.cancel()
     }
 
     internal fun screenLocked(): Boolean =
@@ -69,9 +81,21 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onPause() {
-        // Only our own, time-limited Android picker may temporarily cover the vault.
-        if (!documents.choosing || screenLocked()) lockVault()
+        // Android's permission and biometric sheets may temporarily pause the
+        // activity. Actual backgrounding still locks it and disposes all work.
+        pausedForSystemDialog = device.showingSystemDialog
+        if ((!documents.choosing && !pausedForSystemDialog) || screenLocked()) lockVault()
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (pausedForSystemDialog || device.busy) lockVault()
+        super.onStop()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        window.decorView.post { device.resumed() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -81,6 +105,7 @@ class MainActivity : TauriActivity() {
 
     override fun onResume() {
         super.onResume()
+        pausedForSystemDialog = false
         if (screenLocked()) lockVault()
     }
 

@@ -44,6 +44,10 @@ fn request_and_response_contract() {
     for request in [
         json!({"op":"exportFile","format":"json","master":"demo","version":"v"}),
         json!({"op":"remove","id":"target","master":"demo"}),
+        json!({"op":"enableDevice","version":"v"}),
+        json!({"op":"disableDevice","version":"v","authenticated":true}),
+        json!({"op":"unlockDevice","secret":"forged"}),
+        json!({"op":"unlockDevice","authenticated":true}),
         json!({"op":"changeMaster","master":"demo","password":"demo2"}),
         json!({"op":"openWebsite","id":"test","position":0,"url":"https://example.test"}),
         json!({"op":"openWebsite","id":"test","position":-1}),
@@ -129,6 +133,7 @@ fn test_bridge(path: &Path) -> Bridge {
         issued: AtomicU64::new(0),
         clipboard: Mutex::new(None),
         file_operation: Mutex::new(()),
+        camera_permit: Mutex::new(None),
         closing: AtomicBool::new(false),
     }
 }
@@ -147,6 +152,10 @@ fn overlapping_file_operations_are_refused_without_blocking_revocation() -> Resu
         json!({"op":"importFile","version":"v"}),
         json!({"op":"exportFile","version":"v","format":"csv","master":"test","ids":["selected"]}),
         json!({"op":"scanTotp","version":"v"}),
+        json!({"op":"scanCamera","version":"v"}),
+        json!({"op":"scanFrame","version":"v","width":25,"height":25,"luma":""}),
+        json!({"op":"unlockDevice"}),
+        json!({"op":"enableDevice","version":"v","master":"fixture"}),
         json!({"op":"snapshot","version":"v"}),
         json!({"op":"prepareRestore","version":"v","master":"test"}),
         json!({"op":"reviewRestore","master":"test"}),
@@ -336,4 +345,239 @@ fn repeated_copy_replaces_the_cleanup_deadline() -> Result<()> {
     assert!(next.owns("new"));
     assert!(!next.owns("old"));
     Ok(())
+}
+
+// The test adapter owns synthetic secrets in native memory. Production IPC can
+// request an OS prompt, but cannot supply an already authenticated result.
+#[derive(Default)]
+struct TestProvider<'a> {
+    material: std::cell::RefCell<Option<(String, Zeroizing<String>)>>,
+    next_error: std::cell::Cell<Option<Error>>,
+    lock_during_prompt: std::cell::Cell<Option<&'a Bridge>>,
+    prompts: std::cell::Cell<u32>,
+}
+
+impl device::Provider for TestProvider<'_> {
+    fn seal(&self, id: &str, secret: &str) -> Result<String> {
+        assert!(self.material.borrow().is_none());
+        self.material
+            .replace(Some((id.into(), Zeroizing::new(secret.into()))));
+        Ok("fixture-envelope".into())
+    }
+    fn open(&self, id: &str, sealed: &str) -> Result<Zeroizing<String>> {
+        self.prompts.set(self.prompts.get() + 1);
+        if let Some(bridge) = self.lock_during_prompt.take() {
+            // The OS prompt must not own this mutex.
+            assert!(bridge.session.try_lock().is_ok());
+            bridge.revoke();
+        }
+        if let Some(err) = self.next_error.take() {
+            return Err(err);
+        }
+        let value = self.material.borrow();
+        let (alias, key) = value.as_ref().ok_or(Error::Unsupported)?;
+        assert!(alias == id && sealed == "fixture-envelope");
+        Ok(key.clone())
+    }
+    fn remove(&self, id: &str) {
+        assert!(self.material.take().is_some_and(|(alias, _)| alias == id));
+    }
+}
+
+#[test]
+fn device_challenge_fallback_persists_and_late_results_never_unlock() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("device.sqlite");
+    let bridge = &test_bridge(&path);
+    let provider = TestProvider::default();
+    let master = Secret("offline synthetic master".into());
+    let version = bridge.run(0, true, |v| v.create(&master))?.version;
+    let initial = bridge.current();
+    assert_eq!(
+        device::enable(
+            &provider,
+            bridge,
+            initial,
+            &version,
+            &Secret("invalid".into())
+        )
+        .err(),
+        Some(Error::Auth)
+    );
+    assert_eq!(provider.prompts.get(), 0);
+    provider.next_error.set(Some(Error::Cancelled));
+    assert_eq!(
+        device::enable(&provider, bridge, initial, &version, &master).err(),
+        Some(Error::Cancelled)
+    );
+    assert!(provider.material.borrow().is_none());
+    device::enable(&provider, bridge, initial, &version, &master)?;
+    let locked = bridge.current();
+    provider.lock_during_prompt.set(Some(bridge));
+    assert_eq!(
+        device::unlock(&provider, bridge, locked).err(),
+        Some(Error::Locked)
+    );
+    let epoch = bridge.current();
+    assert_eq!(bridge.run(epoch, false, |v| Ok(v.status()))?, "locked");
+    for (expected, reason) in [
+        (0, Error::Cancelled),
+        (1, Error::Auth),
+        (2, Error::Auth),
+        (3, Error::Auth),
+    ] {
+        provider.next_error.set(Some(reason));
+        let err = device::unlock(&provider, bridge, epoch).err();
+        assert_eq!(
+            err,
+            Some(if expected == 3 {
+                Error::DeviceBlocked
+            } else {
+                reason
+            })
+        );
+        assert_eq!(
+            bridge
+                .run(epoch, false, |v| v.device_binding())?
+                .unwrap()
+                .failures,
+            expected
+        );
+    }
+    let reopened = test_bridge(&path);
+    let before = provider.prompts.get();
+    assert_eq!(
+        device::unlock(&provider, &reopened, 0).err(),
+        Some(Error::DeviceBlocked)
+    );
+    assert_eq!(provider.prompts.get(), before);
+    assert_eq!(
+        reopened.run(0, true, |v| v.unlock("incorrect")).err(),
+        Some(Error::Auth)
+    );
+    assert_eq!(
+        device::unlock(&provider, &reopened, 0).err(),
+        Some(Error::DeviceBlocked)
+    );
+    reopened.run(0, true, |v| v.unlock(&master))?;
+    let epoch = reopened.revoke();
+    provider.next_error.set(Some(Error::DeviceBlocked));
+    assert_eq!(
+        device::unlock(&provider, &reopened, epoch).err(),
+        Some(Error::DeviceBlocked)
+    );
+    assert!(reopened
+        .run(epoch, false, |v| v.device_binding())?
+        .unwrap()
+        .blocked());
+    reopened.run(epoch, true, |v| v.unlock(&master))?;
+    let epoch = reopened.revoke();
+    let before = provider.prompts.get();
+    device::apply_status(&reopened, epoch, "blocked")?;
+    device::apply_status(&reopened, epoch, "available")?;
+    assert_eq!(
+        device::unlock(&provider, &reopened, epoch).err(),
+        Some(Error::DeviceBlocked)
+    );
+    assert_eq!(provider.prompts.get(), before);
+    reopened.run(epoch, true, |v| v.unlock(&master))?;
+    let epoch = reopened.revoke();
+    let Reply::State(state) = &device::unlock(&provider, &reopened, epoch)? else {
+        panic!()
+    };
+    let epoch = reopened.current();
+    assert_eq!(
+        device::revoke_after(&provider, &reopened, epoch, |v| v.disable_device(
+            &state.version,
+            "wrong",
+            || Ok(())
+        ))
+        .err(),
+        Some(Error::Auth)
+    );
+    assert!(provider.material.borrow().is_some());
+    device::revoke_after(&provider, &reopened, epoch, |v| {
+        v.disable_device(&state.version, &master, || Ok(()))
+    })?;
+    assert!(provider.material.borrow().is_none());
+    assert_eq!(
+        device::unlock(&provider, &reopened, reopened.current()).err(),
+        Some(Error::Unsupported)
+    );
+    Ok(())
+}
+
+#[test]
+fn camera_review_is_bound_to_the_open_session_and_saved_once() -> Result<()> {
+    let bridge = test_bridge(Path::new(":memory:"));
+    let master = "sample camera master";
+    let version = bridge.run(0, true, |v| v.create(master))?.version;
+    let epoch = bridge.current();
+    let rows = include_str!("qr-test.txt").lines().collect::<Vec<_>>();
+    let side = rows.len() as u32 * 5;
+    let pixels: Vec<u8> = (0..side * side)
+        .map(|i| {
+            let cell = rows[(i / side / 5) as usize].as_bytes()[(i % side / 5) as usize];
+            if cell == b'1' {
+                0
+            } else {
+                255
+            }
+        })
+        .collect();
+    let bytes = qr::frame(side, side, &data_encoding::BASE64.encode(&pixels))?.unwrap();
+    let content = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(
+        review_camera(&bridge, epoch, &version, "https://example.test").err(),
+        Some(Error::Invalid)
+    );
+    let review = review_camera(&bridge, epoch, &version, content)?;
+    let public = serde_json::to_string(&review).unwrap();
+    assert!(!public.contains("GEZDGNBV") && !public.contains("otpauth:"));
+    let Reply::TotpReview(rev) = &review else {
+        panic!()
+    };
+    let token = rev.token.as_deref().unwrap();
+    let draft = || {
+        let mut item = Draft::default();
+        item.name = "Work".into();
+        item
+    };
+    bridge.run(epoch, false, |v| {
+        assert!(v.list()?.entries.is_empty());
+        let state = v.save_with_qr(token, draft(), None, None, || Ok(()))?;
+        assert_eq!(state.entries.len(), 1);
+        assert!(state.entries[0].has_totp && !state.entries[0].has_password);
+        assert_eq!(v.totp(&state.entries[0].id)?.code.len(), 6);
+        assert_eq!(
+            v.save_with_qr(token, draft(), None, None, || Ok(())).err(),
+            Some(Error::Expired)
+        );
+        Ok(())
+    })?;
+    assert_eq!(
+        review_camera(&bridge, epoch, &version, content).err(),
+        Some(Error::Conflict)
+    );
+    bridge.revoke();
+    assert_eq!(
+        review_camera(&bridge, epoch, &version, content).err(),
+        Some(Error::Locked)
+    );
+    Ok(())
+}
+
+#[test]
+fn camera_permit_is_short_lived_single_use_and_revoked_by_lock() {
+    let bridge = test_bridge(Path::new(":memory:"));
+    let grant = |started| *bridge.camera_permit.lock().unwrap() = Some((bridge.current(), started));
+    assert!(!bridge.take_camera_permission());
+    grant(Instant::now());
+    assert!(bridge.take_camera_permission());
+    assert!(!bridge.take_camera_permission());
+    grant(Instant::now() - Duration::from_secs(6));
+    assert!(!bridge.take_camera_permission());
+    grant(Instant::now());
+    bridge.revoke();
+    assert!(!bridge.take_camera_permission());
 }

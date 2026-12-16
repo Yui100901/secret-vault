@@ -6,6 +6,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Error {
     Auth,
+    DeviceBlocked,
     UseRestore,
     UseImport,
     BadSnapshot,
@@ -83,6 +84,7 @@ pub struct Transfer {
 
 mod crypto;
 mod store;
+pub use store::DeviceBinding;
 
 mod otp;
 mod transfer;

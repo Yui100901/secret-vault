@@ -3,6 +3,8 @@ import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import assert from 'node:assert/strict'
+import { testDevice } from './test-device.mjs'
+import { testQuickTotp } from './test-quick-totp.mjs'
 import { testTotp } from './test-totp.mjs'
 import { testLanguages } from './test-languages.mjs'
 import { testAuthorization } from './test-authorization.mjs'
@@ -86,6 +88,8 @@ try {
         }
         const r = a.request
         switch (r.op) {
+          case 'deviceStatus':
+            return fixture.device ?? { platform:'linux', availability:'unsupported', enabled:false, blocked:false, failures:0 }
           case 'status':
             return fixture.status
           case 'create':
@@ -470,6 +474,8 @@ try {
   await testTransfer(page)
   await testLanguages(page, back)
   await testAuthorization(page, back)
+  await testQuickTotp(page)
+  await testDevice(page)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

@@ -97,6 +97,7 @@ fn validate(bytes: &[u8], password: &str, check: &impl Fn() -> Result<()>) -> Re
     }
     let snapshot = Snapshot {
         header,
+        device: None,
         layout,
         entries,
     };
@@ -161,7 +162,11 @@ impl Vault {
         let bytes = self.snapshot(version)?;
         self.session()?.restore_permit = None;
         self.staged = None;
-        if validate(&bytes, master, &check)? != self.session()?.snapshot {
+        // Enrollment is local to this installation, never part of the image.
+        let mut verified = validate(&bytes, master, &check)?;
+        let current = &self.session()?.snapshot;
+        verified.device = current.device.clone();
+        if &verified != current {
             return Err(Error::Corrupt);
         }
         self.require_version(version)?;

@@ -69,6 +69,14 @@ fn watch(app: &AppHandle, bus: &DBusConnection, sender: &str, interface: &str, p
 }
 
 pub(super) fn observe(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(|webview| {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(settings) = webview.inner().settings() {
+                settings.set_enable_media_stream(true);
+            }
+        });
+    }
     // The session bus and logind are independent. A missing desktop service
     // must not disable the other source or block startup on a headless system.
     let desktop = app.clone();

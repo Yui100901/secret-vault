@@ -18,6 +18,33 @@ require_team() {
     { echo 'Set the independently verified Developer ID team.' >&2; return 1; }
 }
 
+sv_decode_profile() {
+  security cms -D -i "$1" -o "$2"
+}
+
+# Hardened runtime needs the camera entitlement. Touch ID also requires an
+# authorized app identifier for the app's private data protection Keychain.
+# Never copy arbitrary entitlements from the supplied profile into a build.
+write_app_entitlements() {
+  local app=$1 stage=$2 profile=${SV_MAC_PROFILE:-} expected
+  local output="$stage/entitlements.plist" decoded="$stage/profile.plist"
+  plutil -create xml1 "$output" || return 1
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.device.camera bool true' "$output" || return 1
+  [[ -n $profile ]] || return 0
+  require_team || return 1
+  [[ -s "$profile" && -f "$profile" && ! -L "$profile" ]] || return 1
+  expected="$SV_MAC_TEAM_ID.com.yui100901.secretvault"
+  cp "$profile" "$stage/input.provisionprofile" || return 1
+  sv_decode_profile "$stage/input.provisionprofile" "$decoded" || return 1
+  [[ $(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$decoded") == "$SV_MAC_TEAM_ID" &&
+     $(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' "$decoded") == "$expected" ]] ||
+    { echo 'Provisioning profile does not match the expected team and bundle identifier.' >&2; return 1; }
+  [[ ! -e "$app/Contents/embedded.provisionprofile" && ! -L "$app/Contents/embedded.provisionprofile" ]] || return 1
+  cp "$stage/input.provisionprofile" "$app/Contents/embedded.provisionprofile" || return 1
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $expected" \
+    -c "Add :com.apple.developer.team-identifier string $SV_MAC_TEAM_ID" "$output"
+}
+
 check_developer_id() {
   local file=$1 identifier=$2
   require_team || return 1
@@ -33,6 +60,9 @@ check_app() {
   [[ "$(plutil -extract CFBundleIdentifier raw "$info")" == "$identifier" ]]
   [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$tag" ]]
   [[ "$(plutil -extract LSMinimumSystemVersion raw "$info")" == 12.0 ]]
+  local camera
+  camera=$(plutil -extract NSCameraUsageDescription raw "$info") || return 1
+  [[ -n $camera ]] || return 1
   [[ "$(lipo -archs "$bundle/Contents/MacOS/secret-vault")" == arm64 ]]
   [[ -s "$bundle/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$info")" ]]
   case $mode in

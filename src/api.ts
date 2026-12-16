@@ -5,6 +5,13 @@ export type Mode = 'manual' | 'nameAsc' | 'updatedDesc'
 export type View = 'all' | 'favorites'
 export type Format = 'encrypted' | 'json' | 'csv'
 export type Status = 'empty' | 'locked' | 'open'
+export interface DeviceStatus {
+  platform: 'android' | 'macos' | 'windows' | 'linux'
+  availability: 'available' | 'notEnrolled' | 'unsupported' | 'unavailable'
+  enabled: boolean
+  blocked: boolean
+  failures: number
+}
 export interface TotpReview {
   token: string | null
   issuer: string
@@ -73,7 +80,7 @@ export function errorCode(error: unknown): ErrorCode {
 let sessionEpoch = 0
 
 async function call<T>(op:string, values:Record<string,unknown> = {}):Promise<T> {
-  if (op === 'lock' || op === 'unlock' || op === 'create') sessionEpoch++
+  if (op === 'lock' || op === 'unlock' || op === 'unlockDevice' || op === 'create') sessionEpoch++
   const epoch = sessionEpoch
   try {
     return await invoke<T>('vault', { request: { op, ...values } })
@@ -85,6 +92,10 @@ async function call<T>(op:string, values:Record<string,unknown> = {}):Promise<T>
 }
 export const api = {
   status: () => call<Status>('status'),
+  deviceStatus: () => call<DeviceStatus>('deviceStatus'),
+  unlockDevice: () => call<State>('unlockDevice'),
+  enableDevice: (version:string, master:string) => call<void>('enableDevice', {version, master}),
+  disableDevice: (version:string, master:string) => call<void>('disableDevice', {version, master}),
   create: (master:string) => call<State>('create',{ master }),
   unlock: (master:string) => call<State>('unlock',{ master }),
   changeMaster: (version:string, master:string, password:string) => call<void>("changeMaster",{ version, master, password }),
@@ -92,6 +103,10 @@ export const api = {
   touch: () => call<void>('touch'),
   lock: () => call<void>('lock'),
   reviewTotp: (input:string, id?:string) => call<TotpReview>('reviewTotp', {input, id}),
+  prepareCamera: (version:string) => call<void>('prepareCamera', {version}),
+  scanCamera: (version:string) => call<TotpReview>('scanCamera', {version}),
+  scanFrame: (version:string, width:number, height:number, luma:string) =>
+    call<TotpReview | null>('scanFrame', {version, width, height, luma}),
   scanTotp: (version:string, id?:string) => call<TotpReview>('scanTotp', {version, id}),
   dismissTotp: (token:string) => call<void>('dismissTotp', {token}),
   save: (version:string, draft:Draft, id?:string, master?:string, totpToken?:string) =>

@@ -1,0 +1,41 @@
+.security-settings button, .device-unlock button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 8px;
+}
+.security-method {
+  text-align: left;
+  padding: 12px;
+  gap: 12px;
+}
+.security-method span {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+.security-settings section {
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.security-settings h3 { flex: 1 }
+.device-enabled { color: var(--green); font-size: 13px }
+.device-unlock, .setup-device {
+  display: grid;
+  gap: 7px;
+}
+.device-unlock { margin-top: 12px }
+.device-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.device-notice button { color: var(--accent); flex: none }
+.setup-device label { cursor: pointer }
+.setup-device input { flex: none }
+button.verify-device {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: transparent;
+}
+.welcome > .device-notice, .welcome > .warning { margin-top: 12px }

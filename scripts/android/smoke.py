@@ -126,22 +126,30 @@ def choose_document(filename=None):
     raise RuntimeError('Could not select a local file using Android DocumentsUI')
 
 
-def verify_secrets():
-    nodes = wait_ui('取消收藏 示例邮箱')
-    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+def test_codes(start, finish):
     # Use the emulator clock and the public SHA-1 test vector from all.json.
-    start = int(shell('date', '+%s')) - 1
-    nodes = wait_ui('复制当前动态验证码')
-    finish = int(shell('date', '+%s'))
-    def code(step):
+    for step in range(start//30, finish//30+1):
         digest = hmac.digest(b'12345678901234567890', step.to_bytes(8, 'big'), 'sha1')
         offset = digest[-1] & 15
         value = int.from_bytes(digest[offset:offset+4], 'big') & 0x7fffffff
-        return f'{value % 1000000:06d}'
+        yield f'{value % 1000000:06d}'
+
+
+def copy_test_code():
+    start = int(shell('date', '+%s')) - 1
+    nodes = wait_ui('复制当前动态验证码')
+    finish = int(shell('date', '+%s'))
     shown = {''.join(parts) for n in nodes
              for parts in re.findall(r'(?<!\d)(\d{3})\s?(\d{3})(?!\d)', label(n))}
-    assert any(code(t) in shown for t in range(start//30, finish//30+1)), 'Incorrect TOTP'
+    assert shown.intersection(test_codes(start, finish)), 'Incorrect TOTP'
     tap(available(nodes, '复制当前动态验证码'))
+    return finish
+
+
+def verify_secrets():
+    nodes = wait_ui('取消收藏 示例邮箱')
+    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+    copy_test_code()
     wait_ui('查看密码')
     print('PASS Android live TOTP and direct copy without a master prompt')
     for title, expected in [
@@ -250,6 +258,49 @@ def json_roundtrip():
     print('PASS Android plaintext JSON warning, export and empty-vault restore')
 
 
+def quick_totp():
+    # The AVD has no camera. Check the scan affordance, then enter a public RFC seed.
+    name = 'QuickOTP89'
+    press('添加动态码 (TOTP / 2FA / MFA)')
+    nodes = wait_ui('扫描二维码')
+    fields = [n for n in nodes if n['class'] == 'android.widget.EditText' and '搜索' not in label(n)]
+    assert len(fields) == 2
+    tap(fields[0])
+    shell('input', 'text', 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
+    # The parameter preview moves the name input. Get the new bounds before tapping.
+    nodes = wait_ui('SHA1 · 6 位 · 30 秒')
+    tap(next(n for n in reversed(nodes) if n['class'] == 'android.widget.EditText'))
+    shell('input', 'text', name)
+    press('保存账号')
+    nodes = wait_ui('查看TOTP 原始密钥')
+    assert available(nodes, name) and not available(nodes, '查看密码')
+    start = copy_test_code()
+    press('返回列表')
+    # Paste only this synthetic account's code in the empty local search field.
+    # This verifies the actual clipboard write without logging the clipboard or UI.
+    nodes = wait_ui('我的账号')
+    tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
+    shell('input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V')
+    time.sleep(0.4)
+    if not available(snapshot(), '清空搜索'):
+        shell('input', 'keyevent', 'KEYCODE_PASTE')
+    nodes = wait_ui('清空搜索')
+    end = int(shell('date', '+%s'))
+    assert any(code in n.get('text', '') for n in nodes if n['class'] == 'android.widget.EditText'
+               for code in test_codes(start, end)), 'Incorrect copied TOTP'
+    shell('am', 'force-stop', APP)
+    launch()
+    enter_vault(False)
+    nodes = wait_ui('我的账号')
+    tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
+    shell('input', 'text', name)
+    nodes = wait_ui('收藏 ' + name)
+    tap(next(n for n in nodes if label(n).startswith(name)))
+    nodes = wait_ui('复制当前动态验证码')
+    assert not available(nodes, '查看密码')
+    print('PASS Android TOTP-only creation, live code, clipboard and cold restart')
+
+
 def transfer():
     press('导入账号')
     fill_and_submit('选择文件并导入', FILE_PASSWORD)
@@ -312,7 +363,7 @@ transfer()
 # Isolate each UI check. One failed control must not skip the remaining tests.
 # Report only the stage and exception type, never UI text, credentials or paths.
 failed = []
-for check in (verify_secrets, csv_import, json_roundtrip):
+for check in (verify_secrets, csv_import, json_roundtrip, quick_totp):
     try:
         if check != verify_secrets:
             shell('am', 'force-stop', APP)

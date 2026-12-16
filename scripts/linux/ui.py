@@ -208,7 +208,10 @@ def restore_checks():
     choose_file(source)
     transfer_complete()
     verify_snapshot(source)
-    click('button[aria-label="修改主密码"]')
+    click('button[aria-label="安全与解锁"]')
+    wait(lambda: js("""return document.querySelector('dialog .device-notice')?.textContent.includes('不支持快捷解锁')
+        && !document.querySelector('.security-settings section button')"""), 'Linux settings without a biometric key')
+    click('dialog button[aria-label="修改主密码"]')
     fill('master', master)
     fill('password', rotated)
     fill('repeat', rotated)
@@ -269,6 +272,9 @@ def copy_totp():
 
 
 def exercise():
+    wait(lambda: js('''return document.querySelector('.welcome .device-notice')?.textContent.includes('不支持快捷解锁')
+        && !document.querySelector('.setup-device input')'''), 'Linux requires master password on first launch')
+    print('PASS Linux first-run password fallback without a biometric key')
     fill('master', master)
     fill('confirm', master)
     click('.welcome .primary')

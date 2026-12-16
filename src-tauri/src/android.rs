@@ -1,6 +1,10 @@
 //! The Android document picker transfers ownership of one descriptor, never paths,
 //! vault contents or secrets. Only the Rust command worker calls this plugin.
+mod device;
 use super::{Bridge, Error, Result, Zeroizing, MAX_FILE};
+pub(super) use device::{
+    cancel_activities, device_status, open_device, remove_device, scan_camera, seal_device,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::c_void,
