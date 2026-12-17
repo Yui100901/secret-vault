@@ -6,9 +6,9 @@
 
 Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册，没有云同步。[安装步骤](https://github.com/Yui100901/secret-vault#下载与安装) · [使用手册](https://github.com/Yui100901/secret-vault/blob/main/docs/user-guide.md) · [安全说明](https://github.com/Yui100901/secret-vault/blob/main/SECURITY.md)
 
-**Windows 和 Android 是本次重点验收平台。Linux 和 macOS 提供试用包，可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题，无法保证没有问题。请先使用虚构数据，并保留验证过的加密备份。**
+**1.0 的正式验收范围仅包括 Windows x64 和 Android ARM64。Linux 和 macOS 提供试用包，尚未经过大量测试，无法保证安装、兼容性或运行稳定性。请先使用虚构数据，并保留验证过的加密备份。**
 
-**Windows and Android are the primary platforms. Linux and macOS builds are available to try with limited testing. Installation, compatibility or runtime issues may occur. Start with sample data and keep a verified encrypted backup.**
+**Only Windows x64 and Android ARM64 are in scope for stable release testing. Linux and macOS builds are previews with limited testing. Installation, compatibility and reliable operation are not guaranteed. Start with sample data and keep a verified encrypted backup.**
 
 ### 选择安装文件 / Choose one download
 
@@ -27,6 +27,7 @@ Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册�
 - **Windows** 可能提示发布者未知。安装版可引导下载 WebView2，免安装版解压后运行 `secret-vault.exe`。同一 Windows 用户的两种版本共用 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。升级前备份并退出应用，切勿同时运行。ZIP 不包含个人数据。
 - **Android** 升级前核对证书。相同包名、相同证书的旧版可按升级流程操作。临时签名测试版可能冲突，卸载会清空本机库。先在应用外保存 `.pvault` 并验证能在另一台设备恢复。指纹重试与锁定由手机系统管理，主密码不会重置系统计数。
 - **Linux / macOS 试用版** 请先确认目标架构。macOS 可能拦截未经公证的应用，请保留系统安全设置。当前试用包使用主密码。
+- **向浏览器迁移**时请保留原库并先试登录。Chrome 159 在 Windows 上按网站显示导入的账号，密码编辑框可能不显示 CSV 中的换行。发现差异请取消编辑。
 - **恢复数据**时，选择性导入用 `.pvault` 和独立的备份密码，整库替换用 `.svault` 和创建快照时的主密码。不要公开明文 JSON、CSV 或绑定二维码。
 
 ### Install and upgrade
@@ -35,4 +36,5 @@ Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册�
 - **Windows** may show an unknown publisher. The installer can download WebView2. For the portable build, extract the ZIP and run `secret-vault.exe`. Both builds use the same vault for your Windows user. Back up first and close the app before upgrading. The ZIP contains no personal data.
 - **Android** requires the same app ID and signing certificate for an in-place upgrade. Uninstalling a test build deletes its data. Export an encrypted backup outside the app and verify it on another device first. Android controls biometric retries and lockouts. Your vault password cannot reset the phone's counter.
 - **Linux and macOS previews** use a master password. Check your architecture. macOS may block the app. Keep system protections enabled.
+- **Browser imports** may show the website in place of the account name. In Chrome 159 on Windows, the password editor may omit line breaks from a CSV password. Cancel edits if the value differs. Keep the original vault until you have tested sign-in.
 - **Migration and recovery** use different passwords. Import a `.pvault` file with its separate backup password to merge accounts. Restoring a `.svault` snapshot replaces the vault and requires the original master password. Keep plaintext exports and setup codes private. Select **English** on the setup or unlock screen to switch languages.
