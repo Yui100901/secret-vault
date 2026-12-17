@@ -50,12 +50,6 @@ pub struct Vault {
     staged: Option<snapshot::Staged>,
 }
 
-#[derive(PartialEq, Eq)]
-enum UnlockMethod {
-    Master,
-    Device,
-}
-
 struct Session {
     version: String,
     pending: Option<import::Pending>,
@@ -246,15 +240,10 @@ impl Vault {
         self.lock();
         let snapshot = self.store.load()?.ok_or(Error::Invalid)?;
         let daily = crypto::unlock(&snapshot.header, master)?;
-        self.start_session(snapshot, daily, UnlockMethod::Master)
+        self.start_session(snapshot, daily)
     }
 
-    fn start_session(
-        &mut self,
-        snapshot: Snapshot,
-        daily: Daily,
-        method: UnlockMethod,
-    ) -> Result<State> {
+    fn start_session(&mut self, snapshot: Snapshot, daily: Daily) -> Result<State> {
         let mut session = Session {
             pending: None,
             provision: None,
@@ -268,13 +257,14 @@ impl Vault {
         let state = session.state(&session.snapshot)?;
         // Reset only after every encrypted record has been authenticated.
         // A concurrent lockout, revocation or vault replacement invalidates this attempt.
-        if session.snapshot.device.as_ref().is_some_and(|d| {
-            !d.binding.id.is_empty()
-                && (d.binding.failures > 0 || (method == UnlockMethod::Device && d.master_reset))
-        }) {
+        if session
+            .snapshot
+            .device
+            .as_ref()
+            .is_some_and(|d| !d.binding.id.is_empty() && d.binding.failures > 0)
+        {
             let mut reset = session.snapshot.clone();
             let slot = reset.device.as_mut().ok_or(Error::Corrupt)?;
-            slot.master_reset = method == UnlockMethod::Master && slot.binding.blocked();
             slot.binding.failures = 0;
             self.store
                 .commit_checked(Some(&session.snapshot), &reset, || Ok(()))?;

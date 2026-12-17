@@ -65,6 +65,7 @@ export const en: Messages = {
   settings: 'Settings',
   securitySettings: 'Security and unlock',
   systemBiometric: 'System biometrics',
+  androidRetryHelp: 'Android controls retries and wait times. Your master password cannot reset the system counter.',
   deviceUnlock: 'Device unlock',
   checkingDevice: 'Checking device unlock options…',
   deviceUnsupported: 'Quick unlock is not supported on this device. Use your master password.',

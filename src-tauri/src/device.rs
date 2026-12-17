@@ -41,7 +41,7 @@ pub(super) fn status(app: &AppHandle, bridge: &Bridge, epoch: u64) -> Result<Rep
     apply_status(bridge, epoch, native::device_status(app))
 }
 
-// A system lockout may first be reported by a passive probe at startup.
+// A desktop lockout may first be reported by a passive probe at startup.
 // Persist it even if no prompt is presented, so an OS reset cannot bypass
 // the application's requirement for a successful master unlock.
 pub(super) fn apply_status(
@@ -175,12 +175,6 @@ pub(super) fn unlock(provider: &impl Provider, bridge: &Bridge, epoch: u64) -> R
                 v.block_device(&binding.id)?;
                 Err(Error::DeviceBlocked)
             }
-            Err(e @ (Error::DeviceCooldown | Error::DeviceCredentialRequired)) => {
-                // An Android lockout always rejects this request. Repeated OS
-                // errors after a successful master unlock are not new failures.
-                v.report_biometric_lockout(&binding.id)?;
-                Err(e)
-            }
             Err(Error::Auth) => {
                 if v.record_device_failure(&binding.id)? {
                     Err(Error::DeviceBlocked)
@@ -188,8 +182,9 @@ pub(super) fn unlock(provider: &impl Provider, bridge: &Bridge, epoch: u64) -> R
                     Err(Error::Auth)
                 }
             }
-            // User cancellation and transient OS/service failures do not count
-            // as incorrect credentials. Neither grants access.
+            // Android handles individual scans inside BiometricPrompt. Its
+            // cooldown/credential errors deny this request without persisting
+            // a second lockout. Cancellation and service errors also deny it.
             Err(e) => Err(e),
         }
     })

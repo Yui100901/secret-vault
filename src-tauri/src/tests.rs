@@ -385,7 +385,7 @@ impl device::Provider for TestProvider<'_> {
 }
 
 #[test]
-fn biometric_cooldown_after_master_recovery_never_reblocks_or_unlocks() -> Result<()> {
+fn android_lockouts_deny_the_request_without_creating_a_local_block() -> Result<()> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("android-retry.sqlite");
     let bridge = &test_bridge(&path);
@@ -394,16 +394,6 @@ fn biometric_cooldown_after_master_recovery_never_reblocks_or_unlocks() -> Resul
     let version = bridge.run(0, true, |v| v.create(&master))?.version;
     device::enable(&provider, bridge, bridge.current(), &version, &master)?;
     let epoch = bridge.current();
-    for expected in [Error::Auth, Error::Auth, Error::DeviceBlocked] {
-        provider.next_error.set(Some(Error::Auth));
-        assert_eq!(
-            device::unlock(&provider, bridge, epoch).err(),
-            Some(expected)
-        );
-    }
-    bridge.run(epoch, true, |v| v.unlock(&master))?;
-    bridge.revoke();
-    let reopened = test_bridge(&path);
     for error in [
         Error::DeviceCooldown,
         Error::DeviceCredentialRequired,
@@ -412,28 +402,18 @@ fn biometric_cooldown_after_master_recovery_never_reblocks_or_unlocks() -> Resul
         Error::DeviceCooldown,
     ] {
         provider.next_error.set(Some(error));
-        assert_eq!(device::unlock(&provider, &reopened, 0).err(), Some(error));
-        assert_eq!(reopened.run(0, false, |v| Ok(v.status()))?, "locked");
+        assert_eq!(device::unlock(&provider, bridge, epoch).err(), Some(error));
+        assert_eq!(bridge.run(epoch, false, |v| Ok(v.status()))?, "locked");
         assert_eq!(
-            reopened
-                .run(0, false, |v| v.device_binding())?
+            bridge
+                .run(epoch, false, |v| v.device_binding())?
                 .unwrap()
                 .failures,
             0
         );
     }
-    provider.next_error.set(Some(Error::Auth));
-    assert_eq!(
-        device::unlock(&provider, &reopened, 0).err(),
-        Some(Error::Auth)
-    );
-    assert_eq!(
-        reopened
-            .run(0, false, |v| v.device_binding())?
-            .unwrap()
-            .failures,
-        1
-    );
+    // Once the OS accepts a new prompt, no extra master-password gate remains.
+    let reopened = test_bridge(&path);
     assert!(matches!(
         device::unlock(&provider, &reopened, 0)?,
         Reply::State(_)
@@ -444,12 +424,20 @@ fn biometric_cooldown_after_master_recovery_never_reblocks_or_unlocks() -> Resul
         device::unlock(&provider, &reopened, epoch).err(),
         Some(Error::DeviceCooldown)
     );
-    let before = provider.prompts.get();
+    reopened.run(epoch, true, |v| v.unlock(&master))?;
+    let epoch = reopened.revoke();
+    provider
+        .next_error
+        .set(Some(Error::DeviceCredentialRequired));
     assert_eq!(
         device::unlock(&provider, &reopened, epoch).err(),
-        Some(Error::DeviceBlocked)
+        Some(Error::DeviceCredentialRequired)
     );
-    assert_eq!(provider.prompts.get(), before);
+    assert_eq!(reopened.run(epoch, false, |v| Ok(v.status()))?, "locked");
+    assert!(matches!(
+        device::unlock(&provider, &reopened, epoch)?,
+        Reply::State(_)
+    ));
     Ok(())
 }
 

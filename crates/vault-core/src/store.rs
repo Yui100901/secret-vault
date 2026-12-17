@@ -30,15 +30,11 @@ impl DeviceBinding {
 pub(crate) struct DeviceSlot {
     pub binding: DeviceBinding,
     pub daily_box: Vec<u8>,
-    // Set only after a blocked binding was recovered with the master password.
-    // It cannot unlock a vault. The next biometric match or mismatch clears it.
-    pub master_reset: bool,
 }
 
 pub(crate) enum DeviceFailure {
     Mismatch,
     Block,
-    BiometricLockout,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -166,17 +162,12 @@ impl Store {
         }
         let failures = match kind {
             DeviceFailure::Mismatch => device.binding.failures + 1,
-            // Android may repeat the same system lockout before accepting a new
-            // fingerprint. The OS denied access, but no new attempt was made.
-            DeviceFailure::BiometricLockout if device.master_reset => return Ok(false),
-            DeviceFailure::BiometricLockout | DeviceFailure::Block => 3,
+            DeviceFailure::Block => 3,
         };
-        let sql = if device.master_reset {
-            "UPDATE vault_device SET failures=?1, master_reset=0 WHERE vault_slot=1 AND binding_id=?2"
-        } else {
-            "UPDATE vault_device SET failures=?1 WHERE vault_slot=1 AND binding_id=?2"
-        };
-        one(tx.execute(sql, params![failures, id])?)?;
+        one(tx.execute(
+            "UPDATE vault_device SET failures=?1 WHERE vault_slot=1 AND binding_id=?2",
+            params![failures, id],
+        )?)?;
         tx.commit()?;
         Ok(failures >= 3)
     }
@@ -265,8 +256,8 @@ fn read_device(db: &Connection) -> Result<Option<DeviceSlot>> {
     }
     Ok(db
         .query_row(
-            // Named fields allow reading both the original v3 enrollment and
-            // the optional recovery flag added on the first password reset.
+            // v0.14.2 sometimes added master_reset to v3. Validate it if
+            // present, but never use it to authorize or count a prompt.
             "SELECT * FROM vault_device WHERE vault_slot=1",
             [],
             |r| {
@@ -295,7 +286,6 @@ fn read_device(db: &Connection) -> Result<Option<DeviceSlot>> {
                             failures: 3,
                         },
                         daily_box: Vec::new(),
-                        master_reset: false,
                     });
                 }
                 Ok(DeviceSlot {
@@ -305,7 +295,6 @@ fn read_device(db: &Connection) -> Result<Option<DeviceSlot>> {
                         failures: failures as u8,
                     },
                     daily_box: daily_box.to_vec(),
-                    master_reset: master_reset == 1 && failures == 0,
                 })
             },
         )
@@ -404,27 +393,7 @@ fn update_device(
                 && a.daily_box == b.daily_box
                 && b.binding.failures == 0 =>
         {
-            // Keep v3 readable by previous builds. Add only local metadata,
-            // in the same checked transaction as the authenticated reset.
-            if b.master_reset
-                && !db
-                    .prepare(
-                        "SELECT 1 FROM pragma_table_info('vault_device') WHERE name='master_reset'",
-                    )?
-                    .exists([])?
-            {
-                db.execute_batch(
-                    "ALTER TABLE vault_device ADD COLUMN master_reset INTEGER NOT NULL DEFAULT 0",
-                )?;
-            }
-            if a.master_reset || b.master_reset {
-                one(db.execute(
-                    "UPDATE vault_device SET failures=0, master_reset=?1 WHERE vault_slot=1",
-                    [b.master_reset],
-                )?)
-            } else {
-                one(db.execute("UPDATE vault_device SET failures=0 WHERE vault_slot=1", [])?)
-            }
+            one(db.execute("UPDATE vault_device SET failures=0 WHERE vault_slot=1", [])?)
         }
         _ => Err(Error::Invalid),
     }

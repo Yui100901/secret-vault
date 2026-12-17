@@ -46,3 +46,14 @@ test('platform bundles inherit the reviewed window, IPC policy and frontend', ()
     assert.equal(platform.build?.frontendDist, undefined, os + ' overrides packaged resources')
   }
 })
+
+test('Android leaves individual mismatches with BiometricPrompt and requires its bound cipher', () => {
+  const device = readFileSync(new URL('android/VaultDevice.kt', import.meta.url), 'utf8')
+  // AndroidX deliberately keeps the prompt open on an unrecognized scan. Only
+  // terminal callbacks should reach the native bridge, even after many retries.
+  assert.doesNotMatch(device, /override\s+fun\s+onAuthenticationFailed\s*\(/)
+  assert.match(device, /BiometricPrompt\.ERROR_LOCKOUT\s*->\s*COOLDOWN/)
+  assert.match(device, /BiometricPrompt\.ERROR_LOCKOUT_PERMANENT\s*->\s*CREDENTIAL_REQUIRED/)
+  assert.match(device, /setAllowedAuthenticators\(BiometricManager\.Authenticators\.BIOMETRIC_STRONG\)/)
+  assert.match(device, /result\.cryptoObject\?\.cipher !== cipher/)
+})

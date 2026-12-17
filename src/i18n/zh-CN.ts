@@ -63,6 +63,7 @@ export const zhCN = {
   settings: '设置',
   securitySettings: '安全与解锁',
   systemBiometric: '系统生物识别（指纹等）',
+  androidRetryHelp: '重试次数和等待时间由手机系统决定。使用主密码不会重置系统计数。',
   deviceUnlock: '设备解锁',
   checkingDevice: '正在检查设备解锁方式…',
   deviceUnsupported: '当前设备不支持快捷解锁，可使用主密码。',
