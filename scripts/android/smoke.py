@@ -159,6 +159,7 @@ def copy_test_code():
 # Only public transfer fixtures. Single-line HTML inputs strip the line
 # break between two backup codes, so compare both codes in order.
 DISCLOSURES = {
+    'testAll': '  DEMO,"only"  ',
     'testKey': 'DEMO_KEY_NOT_REAL',
     'testSeed': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
     'testCodes': '0012-0034\n0000-0002',
@@ -174,10 +175,25 @@ def check_paste(case, title):
     # Only on the isolated AVD. Leave the detail view after confirming that
     # the field is hidden, then paste into the app's own empty search field.
     masked = wait_ui('查看' + title)
+    values = DISCLOSURES.values() if case == 'testAll' else [DISCLOSURES[case]]
+    markers = [line.strip() for value in values for line in value.splitlines()]
     if (available(masked, '验证并复制') or available(masked, '隐藏' + title)
-            or any(value in label(node) for node in masked for value in DISCLOSURES[case].splitlines())):
+            or available(masked, '立即隐藏')
+            or any(marker in node.get(attr, '') for node in masked
+                   for attr in ('text', 'content-desc') for marker in markers)):
         print('FAIL Android disclosure', case, 'MASK')
         raise AssertionError('Sensitive content was not hidden')
+    if case == 'testAll':
+        # Request the password again on the same detail page. Navigating away
+        # first would revoke the grant independently of the manual hide button.
+        tap(available(masked, '查看密码'))
+        try:
+            prompt = wait_ui('验证并查看')
+        except RuntimeError:
+            print('FAIL Android disclosure', case, 'REAUTH')
+            raise
+        tap(available(prompt, '取消'))
+        masked = wait_ui('返回列表')
     tap(available(masked, '返回列表'))
     nodes = wait_ui('我的账号')
     if available(nodes, '清空搜索'):
@@ -192,7 +208,9 @@ def check_paste(case, title):
         clear = available(nodes, '清空搜索')
         if not clear:
             continue
-        matches = any(label(n).removesuffix(', 搜索账号') in expected
+        # The password fixture has leading and trailing spaces. Do not use
+        # label(), which strips them for matching control captions.
+        matches = any((n.get('text') or n.get('content-desc') or '').removesuffix(', 搜索账号') in expected
                       for n in nodes if n['class'] == 'android.widget.EditText')
         tap(clear)
         if matches:
@@ -217,7 +235,8 @@ def verify_disclosure(case, field):
         raise RuntimeError('Submit control is not available')
     # A second process reads the mask without reusing the first WebView tree.
     # Require both runs to finish before even the earliest possible automatic
-    # expiry. Only the first process receives the submit coordinates.
+    # expiry. Use this same stricter bound for the 120-second account grant.
+    # Only the first process receives the submit coordinates.
     start = time.monotonic()
     for params in [('-e', 'submitX', str(x), '-e', 'submitY', str(y)), ('-e', 'mode', 'mask')]:
         result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
@@ -252,16 +271,7 @@ def verify_secrets():
         wait_ui('查看' + title)
     print('PASS Android key, TOTP seed and backup code reauthentication')
     press('显示全部')
-    fill_and_submit('验证并查看', MASTER)
-    nodes = wait_ui('立即隐藏')
-    assert any('DEMO_KEY_NOT_REAL' in label(n) for n in nodes)
-    tap(available(nodes, '复制密码'))
-    nodes = wait_ui('立即隐藏')
-    assert not available(nodes, '验证并复制')
-    tap(available(nodes, '立即隐藏'))
-    press('查看密码')
-    wait_ui('验证并查看')
-    press('取消')
+    verify_disclosure('testAll', '密码')
     press('返回列表')
     print('PASS account reveal, direct copy, hide and reauthentication')
 
