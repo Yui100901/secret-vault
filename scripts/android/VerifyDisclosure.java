@@ -43,7 +43,9 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
         check(getUiDevice().click(bounds.centerX(), bounds.centerY()));
     }
 
-    private void checkField(String label, String fixture) {
+    private void checkField(String label, String fixture, boolean all) {
+        String show = all ? "显示全部" : "查看" + label;
+        String hide = all ? "立即隐藏" : "隐藏" + label;
         Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0);
         try {
             // Use a fresh accessibility connection to observe the result.
@@ -51,8 +53,9 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
             if ("mask".equals(getParams().getString("mode"))) {
                 phase = "HIDDEN";
                 long deadline = SystemClock.elapsedRealtime() + 3_000;
-                while (!control("查看" + label).exists()) waitForUpdate(deadline);
-                check(!control("隐藏" + label).exists() && !contains(fixture));
+                while (!control(show).exists()) waitForUpdate(deadline);
+                check(!control(hide).exists() && !contains(fixture));
+                if (all) check(!contains("DEMO_KEY_NOT_REAL"));
                 return;
             }
             // The host locates the visible submit control in the current dialog
@@ -65,10 +68,15 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
 
             long deadline = SystemClock.elapsedRealtime() + 12_000;
             phase = "OPEN";
-            while (!control("隐藏" + label).exists()) waitForUpdate(deadline);
+            while (!control(hide).exists()) waitForUpdate(deadline);
             // WebView can expose the new button before its adjacent text node.
             phase = "CONTENT";
             while (!contains(fixture)) waitForUpdate(deadline);
+            if (all) {
+                // Keep checking a second field to distinguish account-wide
+                // disclosure from a grant for the copied password alone.
+                while (!contains("DEMO_KEY_NOT_REAL")) waitForUpdate(deadline);
+            }
 
             phase = "COPY";
             tap("复制" + label);
@@ -79,7 +87,7 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
             check(!control("验证并复制").exists());
 
             phase = "HIDE";
-            tap("隐藏" + label);
+            tap(hide);
             phase = "DEADLINE";
             check(SystemClock.elapsedRealtime() < deadline);
         } catch (Exception ignored) {
@@ -87,7 +95,8 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
         }
     }
 
-    public void testKey() throws Exception { checkField("应用专用密钥", "DEMO_KEY_NOT_REAL"); }
-    public void testSeed() throws Exception { checkField("TOTP 原始密钥", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"); }
-    public void testCodes() throws Exception { checkField("备用码 · 2 个", "0012-0034"); }
+    public void testKey() throws Exception { checkField("应用专用密钥", "DEMO_KEY_NOT_REAL", false); }
+    public void testSeed() throws Exception { checkField("TOTP 原始密钥", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", false); }
+    public void testCodes() throws Exception { checkField("备用码 · 2 个", "0012-0034", false); }
+    public void testAll() throws Exception { checkField("密码", "DEMO,\"only\"", true); }
 }
