@@ -212,6 +212,9 @@ internal class VaultDevice(
     }
 
     private fun prompt(request: Request, cipher: Cipher) {
+        // Inherit AndroidX's no-op onAuthenticationFailed. A non-match is
+        // nonterminal: keep the same prompt, cipher and original deadline.
+        // Only Android knows how many attempts remain on this device.
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 val state = when (errorCode) {
@@ -224,11 +227,6 @@ internal class VaultDevice(
                     else -> UNAVAILABLE
                 }
                 finish(request, state)
-            }
-
-            override fun onAuthenticationFailed() {
-                // Count each mismatch in Rust, including across process restarts.
-                finish(request, MISMATCH)
             }
 
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -273,7 +271,6 @@ internal class VaultDevice(
         const val INVALID = 2
         const val CANCELLED = 3
         private const val LOCKED = 4
-        private const val MISMATCH = 5
         private const val KEY_INVALID = 6
         private const val NOT_ENROLLED = 7
         private const val UNAVAILABLE = 8

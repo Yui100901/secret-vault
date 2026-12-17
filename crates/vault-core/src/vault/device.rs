@@ -51,7 +51,6 @@ impl Vault {
                 failures: 0,
             },
             daily_box,
-            master_reset: false,
         });
         self.commit(next, None, check)?;
         self.lock();
@@ -82,24 +81,13 @@ impl Vault {
         self.store.device_failure(id, DeviceFailure::Mismatch)
     }
 
-    /// Platform lockout forces the same persistent master-only gate.
+    /// A desktop provider can require the persistent master-only gate.
     pub fn block_device(&mut self, id: &str) -> Result<()> {
         if self.status() != "locked" {
             return Err(Error::Conflict);
         }
         self.store
             .device_failure(id, DeviceFailure::Block)
-            .map(|_| ())
-    }
-
-    /// Require the master password on the first system lockout. A repeated
-    /// lockout after password recovery must still reject the current prompt.
-    pub fn report_biometric_lockout(&mut self, id: &str) -> Result<()> {
-        if self.status() != "locked" {
-            return Err(Error::Conflict);
-        }
-        self.store
-            .device_failure(id, DeviceFailure::BiometricLockout)
             .map(|_| ())
     }
 
@@ -127,6 +115,6 @@ impl Vault {
                 }
                 Err(err) => return Err(err),
             };
-        self.start_session(snapshot, daily, UnlockMethod::Device)
+        self.start_session(snapshot, daily)
     }
 }

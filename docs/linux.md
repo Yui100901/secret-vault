@@ -4,12 +4,12 @@
 
 ## 安装与启动
 
-1. 登录 GitHub，在 [Linux installer](https://github.com/Yui100901/secret-vault/actions/workflows/linux.yml) 选择与目标提交对应的成功构建，下载 `Secret-Vault-<版本>-linux-amd64` 并解压。构建产物保留 30 天。
-2. 在只包含本次下载文件的目录执行下面的命令。先比较输出与构建摘要中的 SHA-256，再安装。若来源不明或校验失败，请停止安装。
+**1.0 计划提供 Linux 试用包。** 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
+
+1. 在 [Releases](https://github.com/Yui100901/secret-vault/releases) 下载 `Secret-Vault-<版本>-linux-amd64.deb` 和同版 `SHA256SUMS`。开发测试也可从 [Linux installer](https://github.com/Yui100901/secret-vault/actions/workflows/linux.yml) 下载对应提交的成功构建并解压，使用随附的 `.deb.sha256`。
+2. 在只放本次安装文件的目录执行 `sha256sum ./*.deb`，逐位核对清单中同名文件的摘要。若来源不明或校验失败，请停止安装。核对后再安装。
 
 ```sh
-sha256sum --check ./*.deb.sha256
-sha256sum ./*.deb
 sudo apt install ./Secret-Vault-*-linux-amd64.deb
 ```
 
@@ -45,6 +45,8 @@ pnpm run build:linux
 - 跨平台流程以同一套虚构数据在 Linux 和 macOS 间往返传递加密备份。安装版界面任务在独立的 Xvfb/Openbox 与无头 Sway 会话中，通过 WebKitWebDriver 测试建库、TOTP 复制、重验、原生文件选择器、失焦隐藏、导出权限和锁定时保留外部剪贴板内容。X11 通过键盘操作原生文件选择器。Wayland 通过仅供测试的 GTK 模块选择指定样例并确认，文件仍由已安装的应用读写，模块不随 DEB 分发。该测试不覆盖 Wayland 的键盘输入。虚拟显示无法覆盖所有 GNOME、KDE、显卡和输入法环境。
 
 ## 稳定分发的签名清单
+
+本节用于未来带签名清单的稳定分发。1.0 的 Linux 试用包只提供上面的文件摘要。
 
 上述测试包仍提供未签名摘要。稳定版另附同名的 `.deb.sha256` 清单和 `.deb.sha256.sig` 二进制 Ed25519 签名。签名覆盖单行清单中的完整 DEB 文件名及 SHA-256。即使 Release 另有跨端 `SHA256SUMS`，也要保留这两个文件。
 

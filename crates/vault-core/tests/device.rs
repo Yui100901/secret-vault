@@ -153,62 +153,66 @@ fn consecutive_failures_and_system_lockout_require_password_even_after_restart()
 }
 
 #[test]
-fn password_recovery_survives_a_repeated_system_lockout_and_a_cold_restart() -> Result<()> {
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("retry.db");
-    let mut v = Vault::open(&path)?;
-    v.create(MASTER)?;
-    let (id, secret) = enroll(&mut v)?;
-    for _ in 0..2 {
-        for expected in 1..=3 {
-            assert_eq!(v.record_device_failure(&id)?, expected == 3);
-            assert_eq!(v.device_binding()?.unwrap().failures, expected);
+fn upgrade_reads_original_and_recovered_v3_bindings_without_changing_the_schema() -> Result<()> {
+    for recovered in [false, true] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        let mut v = Vault::open(&path)?;
+        v.create(MASTER)?;
+        let (id, secret) = enroll(&mut v)?;
+        drop(v);
+
+        let db = Connection::open(&path)?;
+        if recovered {
+            // v0.14.2 added this column only after the first password recovery.
+            db.execute_batch(
+                "ALTER TABLE vault_device ADD COLUMN master_reset INTEGER NOT NULL DEFAULT 0;
+                 UPDATE vault_device SET master_reset=1;",
+            )?;
         }
-        assert_eq!(v.unlock(WRONG).err(), Some(Error::Auth));
+        let schema_before: String = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='vault_device'",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut v = Vault::open(&path)?;
+        v.unlock_device(&id, &secret)?;
+        v.lock();
+        // Preserve an existing master-only gate on upgrade, even across restarts.
+        v.block_device(&id)?;
+        drop(v);
+        let mut v = Vault::open(&path)?;
         assert_eq!(
             v.unlock_device(&id, &secret).err(),
             Some(Error::DeviceBlocked)
         );
+        assert_eq!(v.unlock(WRONG).err(), Some(Error::Auth));
+        assert!(v.device_binding()?.unwrap().blocked());
         v.unlock(MASTER)?;
         drop(v);
-        v = Vault::open(&path)?;
-        assert_eq!(v.status(), "locked");
-        for _ in 0..2 {
-            v.report_biometric_lockout(&id)?;
-            assert_eq!(v.device_binding()?.unwrap().failures, 0);
-            assert_eq!(v.status(), "locked");
-        }
+        let mut v = Vault::open(&path)?;
+        assert_eq!(v.device_binding()?.unwrap().failures, 0);
+        v.unlock_device(&id, &secret)?;
+        assert_eq!(schema(&path)?, 3);
+        let schema_after: String = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='vault_device'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(schema_before, schema_after);
     }
-    v.unlock_device(&id, &secret)?;
-    v.lock();
-    // A real match has ended recovery. A new system lockout requires the master.
-    v.report_biometric_lockout(&id)?;
-    assert!(v.device_binding()?.unwrap().blocked());
-    v.unlock(MASTER)?;
-    v.lock();
-    assert!(!v.record_device_failure(&id)?);
-    assert_eq!(v.device_binding()?.unwrap().failures, 1);
-    v.report_biometric_lockout(&id)?;
-    assert!(v.device_binding()?.unwrap().blocked());
     Ok(())
 }
 
 #[test]
-fn biometric_recovery_is_transactional_and_scoped_to_one_enrollment() -> Result<()> {
+fn password_reset_is_transactional_and_scoped_to_one_enrollment() -> Result<()> {
     let dir = tempdir().unwrap();
-    let path = dir.path().join("legacy-v3.db");
+    let path = dir.path().join("transactional-reset.db");
     let mut v = Vault::open(&path)?;
     v.create(MASTER)?;
     let (old, _) = enroll(&mut v)?;
+    v.block_device(&old)?;
     let db = Connection::open(&path)?;
-    let has_flag = || {
-        db.prepare("SELECT 1 FROM pragma_table_info('vault_device') WHERE name='master_reset'")?
-            .exists([])
-    };
-    v.report_biometric_lockout(&old)?;
-    assert_eq!(v.unlock(WRONG).err(), Some(Error::Auth));
-    assert!(!has_flag()?);
-    // Simulate a failed reset after ALTER TABLE but before the row update.
     db.execute_batch(
         "CREATE TRIGGER qa_abort BEFORE UPDATE ON vault_device
                       BEGIN SELECT RAISE(ABORT, 'test'); END;",
@@ -216,18 +220,15 @@ fn biometric_recovery_is_transactional_and_scoped_to_one_enrollment() -> Result<
     assert!(v.unlock(MASTER).is_err());
     assert_eq!(v.status(), "locked");
     assert!(v.device_binding()?.unwrap().blocked());
-    assert!(!has_flag()?);
     db.execute_batch("DROP TRIGGER qa_abort")?;
     let version = v.unlock(MASTER)?.version;
-    assert!(has_flag()?);
-    assert_eq!(schema(&path)?, 3);
-    assert_eq!(v.report_biometric_lockout(&old), Err(Error::Conflict));
+    assert_eq!(v.block_device(&old), Err(Error::Conflict));
     v.disable_device(&version, MASTER, || Ok(()))?;
     v.unlock(MASTER)?;
     let (new, _) = enroll(&mut v)?;
-    assert_eq!(v.report_biometric_lockout(&old), Err(Error::Conflict));
+    assert_eq!(v.block_device(&old), Err(Error::Conflict));
     assert_eq!(v.device_binding()?.unwrap().failures, 0);
-    v.report_biometric_lockout(&new)?;
+    v.block_device(&new)?;
     assert!(v.device_binding()?.unwrap().blocked());
     Ok(())
 }

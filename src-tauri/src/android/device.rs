@@ -208,7 +208,6 @@ pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeDeviceR
         1 | 8 => Err(Error::Unsupported),
         3 => Err(Error::Cancelled),
         4 => Err(Error::Locked),
-        5 => Err(Error::Auth),
         6 => Err(Error::DeviceKeyInvalid),
         9 => Err(Error::Expired),
         10 => Err(Error::DeviceCooldown),

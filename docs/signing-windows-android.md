@@ -1,6 +1,6 @@
 # Windows 分发校验与 Android 候选包签名
 
-Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装版。Android ARM64 正式版本使用固定签名。普通 PR 构建无权访问正式签名身份，生成的临时签名 APK 只用于测试。
+Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装版。Android ARM64 正式版本使用固定签名。普通 PR 构建无权访问正式签名身份，生成的临时签名 APK 只用于测试。核对最终文件后按[四端分发步骤](candidate.md#10-分发核对)合并清单，保留每个文件对应的验收记录。
 
 ## Android 正式签名前
 

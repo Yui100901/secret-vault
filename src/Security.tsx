@@ -6,7 +6,7 @@ import { MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 import { ChangeMaster } from './VaultDialogs'
 
 // Status is informative. Each enrollment, revocation and unlock is authorized
-// and rate-limited by the native vault, including when another instance is open.
+// by the native vault. Android manages retries inside the system prompt.
 export function useDeviceStatus() {
   const [device, setDevice] = useState<DeviceStatus | null>()
   const request = useRef(0)
@@ -80,7 +80,9 @@ export function UnlockDevice({ device, refresh, busy, unlock }: DeviceProps & { 
     <button type="button" className="verify-device" disabled={busy} onClick={unlock}>
       <Fingerprint size={19} />{t.useDevice(deviceName(t, device))}
     </button>
-    {device.failures > 0 && <small>{t.deviceFailures(device.failures)}</small>}
+    {device.platform === 'android'
+      ? <small>{t.androidRetryHelp}</small>
+      : device.failures > 0 && <small>{t.deviceFailures(device.failures)}</small>}
   </div>
 }
 
