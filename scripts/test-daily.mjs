@@ -285,6 +285,12 @@ export async function testDaily(page) {
     await click('Import accounts','导入账号')
     await click('Choose file and import','选择文件并导入')
     await readable(choose(/Conflicts are skipped/,/冲突默认跳过/))
+    // Both GitHub entries have the same name and username. Match the target ID.
+    const conflict = dialog.locator('[data-row="1"][data-reason="conflict"]')
+    const target = await conflict.locator('small').innerText()
+    assert.match(target, /contact-6@example\.test/)
+    assert.doesNotMatch(target, /contact-5@example\.test/)
+    assert.equal(await conflict.getByRole('checkbox').isChecked(), false)
     await dialog.locator('button[data-review]').click({trial:true})
     await cancel()
     await click('Backup and restore','整库备份与恢复')
