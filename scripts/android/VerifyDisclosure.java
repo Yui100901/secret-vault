@@ -55,13 +55,13 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
 
             phase = "COPY";
             check(control("复制" + label).click());
-            phase = "CONFIRM";
-            while (!contains("已复制" + label)) {
-                if (control("验证并复制").exists()) fail("SV_DISCLOSURE_REPROMPT");
-                waitForUpdate(deadline);
-            }
+            // The host checks the actual clipboard via paste after hiding the
+            // field. A transient WebView toast need not appear in this tree.
             phase = "REPROMPT";
             check(!control("验证并复制").exists());
+            phase = "CONFIRM";
+            while (!control("复制" + label).isEnabled()) waitForUpdate(deadline);
+            check(control("隐藏" + label).exists());
             phase = "HIDE";
             check(control("隐藏" + label).click());
             phase = "HIDDEN";

@@ -156,8 +156,48 @@ def copy_test_code():
     return finish
 
 
+# Only public transfer fixtures. Single-line HTML inputs strip the line
+# break between two backup codes, so compare both codes in order.
+DISCLOSURES = {
+    'testKey': 'DEMO_KEY_NOT_REAL',
+    'testSeed': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'testCodes': '0012-00340000-0002',
+}
+
+
+def open_example():
+    nodes = wait_ui('取消收藏 示例邮箱')
+    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+
+
+def check_paste(case):
+    # Only on the isolated AVD. Leave the detail view after confirming that
+    # the field is hidden, then paste into the app's own empty search field.
+    shell('input', 'keyevent', 'KEYCODE_BACK')
+    nodes = wait_ui('我的账号')
+    if available(nodes, '清空搜索'):
+        raise RuntimeError('Expected an empty search field')
+    tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
+    for keys in [('keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V'), ('keyevent', 'KEYCODE_PASTE')]:
+        shell('input', *keys)
+        time.sleep(0.5)
+        nodes = snapshot()
+        clear = available(nodes, '清空搜索')
+        if not clear:
+            continue
+        matches = any(''.join(label(n).split()) == DISCLOSURES[case]
+                      for n in nodes if n['class'] == 'android.widget.EditText')
+        tap(clear)
+        if matches:
+            open_example()
+            return
+        break
+    print('FAIL Android disclosure', case, 'PASTE')
+    raise AssertionError('Unexpected clipboard result')
+
+
 def verify_disclosure(case):
-    if case not in ('testKey', 'testSeed', 'testCodes'):
+    if case not in DISCLOSURES:
         raise ValueError('Unknown disclosure test')
     print('CHECK Android disclosure', case)
     # Let the instrumented test submit once, after the test runner is ready.
@@ -177,12 +217,12 @@ def verify_disclosure(case):
                            result)
         print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
         raise RuntimeError('Authorized view or one-click copy failed')
-    print('PASS Android disclosure', case)
+    check_paste(case)
+    print('PASS Android disclosure and clipboard', case)
 
 
 def verify_secrets():
-    nodes = wait_ui('取消收藏 示例邮箱')
-    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+    open_example()
     copy_test_code()
     wait_ui('查看密码')
     print('PASS Android live TOTP and direct copy without a master prompt')
