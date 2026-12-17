@@ -1,16 +1,16 @@
 # 候选版本核对
 
-本轮开发版为 **v0.14.2**，用于测试主密码与可选快捷解锁、扫码添加动态码、跨设备迁移与恢复。正式版版本、设备签收人和发布日期尚未确定。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
+本轮开发版为 **v0.14.3**，Android 生物识别重试跟随系统。1.0 的最终文件、设备签收结果和发布日期待确认。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
 
 ## 确定同一份源码
 
-从干净检出执行以下检查。示例使用合入 #98 的 0.14.1 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
+从干净检出执行以下检查。示例使用合入 #100 的 0.14.2 提交，不要求已有发布标签。后续核验时换成实际基线提交或标签。浅克隆先获取目标对象。
 
 ```sh
 git status --porcelain
 git rev-parse HEAD 'HEAD^{tree}'
-node scripts/check-build.mjs --previous 5ea9102af3a2bfa36ed1171c40e4f84dfaed8bb0
-node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs
+node scripts/check-build.mjs --previous f576f1d1d42e8a366fff03f2065d9659a0ab6a30
+node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs scripts/release-files.test.mjs
 pnpm install --frozen-lockfile
 pnpm run check
 pnpm run test:ui
@@ -25,7 +25,7 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 ```
 
 - 使用仓库指定的 Node.js 24、pnpm 11.25.0 和稳定版 Rust。`test:ui` 会先执行生产构建，再用 Chromium 测试模拟的原生命令。核心测试中忽略的 `installed_vault` 只在隔离的 Linux 和 macOS 安装任务中执行。
-- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.14.1 到 0.14.2 的 Android versionCode 应从 14001 递增为 14002，macOS 构建号从 15 递增为 16。安装任务还会检查实际 APK 和 APP。
+- `Verify Secret Vault` 在 PR 或主分支变更版本时比较基线，手动运行可填写上一版标签。核对应用标识、前端、两份 Cargo 清单与锁文件、各平台配置。0.14.2 到 0.14.3 的 Android versionCode 应从 14002 递增为 14003，macOS 构建号从 16 递增为 17。安装任务还会检查实际 APK 和 APP。
 - 将本轮拟发布平台安装任务摘要中的工作树与目标提交的 `git rev-parse '<目标提交>^{tree}'` 比较。PR 的合并测试提交可能与分支头不同。工作树不同、缺少任何目标任务或更换签名时，重新构建并复测受影响的范围。记录运行链接、尝试次数、工具版本、制品编号、各文件名、字节数、签名方式及 SHA-256。制品压缩包的摘要不能替代安装文件摘要。
 - 逐项核对两套 Cargo 依赖与 pnpm 锁文件的安全公告，记录检查日期、来源、受影响版本、可达性、处置及复测。可在联网的审查环境执行 `pnpm audit`、`cargo audit` 和 `cargo audit --file src-tauri/Cargo.lock`。缺少公告数据时标记待验。独立复核见 [#63](https://github.com/Yui100901/secret-vault/issues/63) 和 [#65](https://github.com/Yui100901/secret-vault/issues/65)。
 
@@ -43,13 +43,27 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 [旧库兼容性测试](../scripts/compatibility/test-upgrade.sh) 使用仓库历史中的 v0.2.0 源码（bc51f21）和当时的依赖锁文件，在临时目录生成虚构库。当前核心只打开其副本，核对两套布局、关联、凭据和 TOTP，再改密重启、恢复快照并分别导入两版加密文件。最后逐字节检查原库。运行时需在本机保留该提交，脚本退出后删除临时目录。
 
-安装版验收时，保留 v0.2.0 原库和一份已验证可恢复的加密备份，在隔离环境验证升级。CI 的 0.0.0 是同源码的低版本测试包，不能证明真实旧版升级成功。旧库和迁移文件的区别见[格式表](../README.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
+安装版验收时，保留 v0.2.0 原库和一份已验证可恢复的加密备份，在隔离环境验证升级。CI 的 0.0.0 是同源码的低版本测试包，不能证明真实旧版升级成功。旧库和迁移文件的区别见[格式表](user-guide.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
 
 | 优先级 | 环境与运行时 | 待实测内容 |
 | --- | --- | --- |
 | 优先 | Windows 10 22H2 / 11 x64，WebView2 | 未签名 EXE 与免安装 ZIP、标准用户、缺失运行时、真实升级、锁屏、切换用户与睡眠 |
-| 优先 | Android 7.0+ ARM64，系统 WebView | 同证书升级、文档选择器、后台、锁屏及与 Windows 双向迁移 |
-| 单独签收 | Ubuntu 24.04 amd64，WebKitGTK 4.1 | X11 与 Wayland 会话通知和多用户隔离 |
-| 单独签收 | macOS 12+ Apple Silicon，系统 WebKit | 公证下载、Finder 启动、锁屏及真实双向迁移 |
+| 优先 | Android 7.0+ ARM64，系统 WebView | 同证书升级、系统连续重试与锁定恢复、文档选择器、后台、锁屏及与 Windows 双向迁移 |
+| 1.0 试用，完整签收待办 | Ubuntu 24.04 amd64，WebKitGTK 4.1 | X11 与 Wayland 会话通知和多用户隔离 |
+| 1.0 试用，完整签收待办 | macOS 12+ Apple Silicon，系统 WebKit | Finder 启动、系统拦截提示、未来的公证下载、锁屏及真实双向迁移 |
 
 Android 临时签名会变化。卸载会删除本地数据，先在应用外保存加密备份并在其他设备验证。只用虚构数据完成[隔离恢复演练](rollback-drill.md)。目标平台分发核验、设备验证、独立复核或恢复证据缺失时，保留该项待验。禁用真实密码库作为测试输入，公开记录中不附凭据、密文文件或屏幕内容。
+
+## 1.0 分发核对
+
+1. **Windows 与 Android 重点验收。** 按[分发与签名步骤](signing-windows-android.md)核对同一候选树生成的未签名 Windows x64 EXE 和免安装 ZIP、固定签名 Android ARM64 APK。逐个记录最终文件的摘要与验收结果。旧版验收、模拟器、相同文件名或仅仅重新命名的旧包都不能替代最终包验证。
+2. **Linux 与 macOS 一起提供试用。** 对 Ubuntu amd64 DEB、Apple Silicon DMG 和 APP.ZIP 核对来源、架构、版本、可用的安装测试和签名状态。明确 Linux 未签名、macOS 临时签名且未经公证。这两端可以试用，尚未经过大量测试，可能存在问题。完整实机验收和稳定分发签名另行跟进。
+3. 在一个新的目录只放六个已核对的原文件。签名、更换文件或重新构建后均需重新核对受影响的文件。取各自经过复核的最终摘要文件，独立于上述目录保管。Windows 两份，Android 固定签名后一份，Linux 一份，macOS 两个文件共一份。参考[中英文附件表](release-1.0.md)。
+4. 以下示例用 `stage` 表示六个文件所在的目录，`reviewed` 存放复核后的摘要。工具读取当前检出的版本，在文件名、文件集合、大小非零和全部 SHA-256 一致时新建 `SHA256SUMS`，不覆盖现有清单。将打印的清单摘要与签收记录一起保存。
+
+```sh
+node scripts/release-files.mjs --write stage reviewed/setup.sha256 reviewed/portable.sha256 reviewed/android.sha256 reviewed/linux.sha256 reviewed/macos.sha256
+node scripts/release-files.mjs --verify stage
+```
+
+工具只核对本地文件，不验签、不测试安装、不创建标签或发布。**等待维护者最终确认**后才可启动正式发布。用[中英文说明模板](release-1.0.md)记录实际签收范围和试用风险。发布后把六个下载文件和 `SHA256SUMS` 放入同一空目录，运行 `node scripts/release-files.mjs --verify downloaded <已记录的清单摘要>`，同时再核验 APK 发布证书。遇到摘要不符按[回退演练](rollback-drill.md)处理。

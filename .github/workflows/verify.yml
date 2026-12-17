@@ -67,7 +67,7 @@ jobs:
           PREVIOUS: ${{ inputs.previous }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs
+          node --test scripts/check-build.test.mjs scripts/android/apk.test.mjs scripts/permissions.test.mjs scripts/release-files.test.mjs
           if [[ -n "$PREVIOUS" ]]; then
             [[ "$PREVIOUS" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
             node scripts/check-build.mjs --previous "refs/tags/$PREVIOUS"
