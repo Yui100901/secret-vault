@@ -161,8 +161,14 @@ def verify_disclosure(case):
         raise ValueError('Unknown disclosure test')
     print('CHECK Android disclosure', case)
     # Let the instrumented test submit once, after the test runner is ready.
-    fill_field('验证并查看', 0, 1, MASTER)
+    title = '验证并查看'
+    fill_field(title, 0, 1, MASTER)
+    submit = available(wait_ui(title), title)
+    x, y = center(submit)
+    if x <= 0 or y <= 0 or submit.get('enabled') != 'true':
+        raise RuntimeError('Submit control is not available')
     result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
+                   '-e', 'submitX', str(x), '-e', 'submitY', str(y),
                    '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
     if 'OK (1 test)' not in result:
         # Never print raw instrumentation output. Assertion markers come from

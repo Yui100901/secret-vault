@@ -36,15 +36,15 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
     }
 
     private void checkField(String label, String fixture) {
-        Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0)
-            .setActionAcknowledgmentTimeout(350);
+        Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0);
         try {
-            // Start instrumentation *before* requesting the short grant. The
-            // host has entered the password but has not pressed Submit.
+            // The host locates the visible submit control in the current dialog
+            // after focus and layout settle. Send one tap only when this runner
+            // is ready, so its startup does not consume the short grant.
             phase = "SUBMIT";
-            long ready = SystemClock.elapsedRealtime() + 3_000;
-            while (!control("验证并查看").exists()) waitForUpdate(ready);
-            check(control("验证并查看").click());
+            int x = Integer.parseInt(getParams().getString("submitX"));
+            int y = Integer.parseInt(getParams().getString("submitY"));
+            check(getUiDevice().click(x, y));
 
             long deadline = SystemClock.elapsedRealtime() + 12_000;
             phase = "OPEN";
