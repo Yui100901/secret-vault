@@ -1,5 +1,6 @@
 package qa.secretvault;
 
+import android.graphics.Rect;
 import android.os.SystemClock;
 import com.android.uiautomator.core.Configurator;
 import com.android.uiautomator.core.UiObject;
@@ -35,9 +36,25 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
             || new UiObject(vault.descriptionContains(value)).exists();
     }
 
+    private void tap(String name) throws Exception {
+        // Use the WebView node's screen coordinates just like the host taps.
+        Rect bounds = control(name).getBounds();
+        check(!bounds.isEmpty());
+        check(getUiDevice().click(bounds.centerX(), bounds.centerY()));
+    }
+
     private void checkField(String label, String fixture) {
         Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0);
         try {
+            // Use a fresh accessibility connection to observe the result.
+            // This invocation can never tap, submit, or extend the grant.
+            if ("mask".equals(getParams().getString("mode"))) {
+                phase = "HIDDEN";
+                long deadline = SystemClock.elapsedRealtime() + 3_000;
+                while (!control("查看" + label).exists()) waitForUpdate(deadline);
+                check(!control("隐藏" + label).exists() && !contains(fixture));
+                return;
+            }
             // The host locates the visible submit control in the current dialog
             // after focus and layout settle. Send one tap only when this runner
             // is ready, so its startup does not consume the short grant.
@@ -48,27 +65,21 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
 
             long deadline = SystemClock.elapsedRealtime() + 12_000;
             phase = "OPEN";
-            UiObject hide = control("隐藏" + label);
-            while (!hide.exists()) {
-                waitForUpdate(deadline);
-                hide = control("隐藏" + label);
-            }
+            while (!control("隐藏" + label).exists()) waitForUpdate(deadline);
             // WebView can expose the new button before its adjacent text node.
             phase = "CONTENT";
             while (!contains(fixture)) waitForUpdate(deadline);
 
             phase = "COPY";
-            check(control("复制" + label).click());
+            tap("复制" + label);
+            // Separate the two adjacent taps and let the copy callback settle.
+            // The host independently checks the actual pasted value.
+            SystemClock.sleep(500);
             phase = "REPROMPT";
             check(!control("验证并复制").exists());
 
-            // Reuse the matched selector, not a stale coordinate. Only the
-            // manual hide transition has to race the 15-second grant. A fresh
-            // host snapshot then checks the mask and absence of the fixture.
             phase = "HIDE";
-            check(hide.click());
-            phase = "HIDDEN";
-            while (hide.exists()) waitForUpdate(deadline);
+            tap("隐藏" + label);
             phase = "DEADLINE";
             check(SystemClock.elapsedRealtime() < deadline);
         } catch (Exception ignored) {

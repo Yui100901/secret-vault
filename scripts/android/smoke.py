@@ -183,6 +183,8 @@ def check_paste(case, title):
     if available(nodes, '清空搜索'):
         raise RuntimeError('Expected an empty search field')
     tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
+    expected = {DISCLOSURES[case].replace('\n', sep) for sep in ('', ' ', '\n')}
+    reason = 'EMPTY'
     for keys in [('keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V'), ('keyevent', 'KEYCODE_PASTE')]:
         shell('input', *keys)
         time.sleep(0.5)
@@ -190,14 +192,15 @@ def check_paste(case, title):
         clear = available(nodes, '清空搜索')
         if not clear:
             continue
-        matches = any(''.join(label(n).split()) == DISCLOSURES[case].replace('\n', '')
+        matches = any(label(n).removesuffix(', 搜索账号') in expected
                       for n in nodes if n['class'] == 'android.widget.EditText')
         tap(clear)
         if matches:
             open_example()
             return
+        reason = 'MISMATCH'
         break
-    print('FAIL Android disclosure', case, 'PASTE')
+    print('FAIL Android disclosure', case, reason)
     raise AssertionError('Unexpected clipboard result')
 
 
@@ -212,16 +215,23 @@ def verify_disclosure(case, field):
     x, y = center(submit)
     if x <= 0 or y <= 0 or submit.get('enabled') != 'true':
         raise RuntimeError('Submit control is not available')
-    result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
-                   '-e', 'submitX', str(x), '-e', 'submitY', str(y),
-                   '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
-    if 'OK (1 test)' not in result:
-        # Never print raw instrumentation output. Assertion markers come from
-        # VerifyDisclosure and must be matched against this exact allowlist.
-        marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|REPROMPT|HIDE|HIDDEN|DEADLINE)\b',
-                           result)
-        print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
-        raise RuntimeError('Authorized view or one-click copy failed')
+    # A second process reads the mask without reusing the first WebView tree.
+    # Require both runs to finish before even the earliest possible automatic
+    # expiry. Only the first process receives the submit coordinates.
+    start = time.monotonic()
+    for params in [('-e', 'submitX', str(x), '-e', 'submitY', str(y)), ('-e', 'mode', 'mask')]:
+        result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
+                       *params, '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
+        if 'OK (1 test)' not in result:
+            # Never print raw instrumentation output. Assertion markers come from
+            # VerifyDisclosure and must be matched against this exact allowlist.
+            marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|REPROMPT|HIDE|HIDDEN|DEADLINE)\b',
+                               result)
+            print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
+            raise RuntimeError('Authorized view or one-click copy failed')
+    if time.monotonic() - start >= 15:
+        print('FAIL Android disclosure', case, 'DEADLINE')
+        raise AssertionError('Could not distinguish manual hide from expiry')
     check_paste(case, field)
     print('PASS Android disclosure and clipboard', case)
 
