@@ -156,17 +156,88 @@ def copy_test_code():
     return finish
 
 
-def verify_disclosure(case):
-    fill_and_submit('验证并查看', MASTER)
-    result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
-                   '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
-    if 'OK (1 test)' not in result:
-        raise RuntimeError('Authorized view or one-click copy failed: ' + case)
+# Only public transfer fixtures. Single-line HTML inputs strip the line
+# break between two backup codes, so compare both codes in order.
+DISCLOSURES = {
+    'testKey': 'DEMO_KEY_NOT_REAL',
+    'testSeed': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    'testCodes': '0012-0034\n0000-0002',
+}
+
+
+def open_example():
+    nodes = wait_ui('取消收藏 示例邮箱')
+    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+
+
+def check_paste(case, title):
+    # Only on the isolated AVD. Leave the detail view after confirming that
+    # the field is hidden, then paste into the app's own empty search field.
+    masked = wait_ui('查看' + title)
+    if (available(masked, '验证并复制') or available(masked, '隐藏' + title)
+            or any(value in label(node) for node in masked for value in DISCLOSURES[case].splitlines())):
+        print('FAIL Android disclosure', case, 'MASK')
+        raise AssertionError('Sensitive content was not hidden')
+    tap(available(masked, '返回列表'))
+    nodes = wait_ui('我的账号')
+    if available(nodes, '清空搜索'):
+        raise RuntimeError('Expected an empty search field')
+    tap(next(n for n in nodes if n['class'] == 'android.widget.EditText'))
+    expected = {DISCLOSURES[case].replace('\n', sep) for sep in ('', ' ', '\n')}
+    reason = 'EMPTY'
+    for keys in [('keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_V'), ('keyevent', 'KEYCODE_PASTE')]:
+        shell('input', *keys)
+        time.sleep(0.5)
+        nodes = snapshot()
+        clear = available(nodes, '清空搜索')
+        if not clear:
+            continue
+        matches = any(label(n).removesuffix(', 搜索账号') in expected
+                      for n in nodes if n['class'] == 'android.widget.EditText')
+        tap(clear)
+        if matches:
+            open_example()
+            return
+        reason = 'MISMATCH'
+        break
+    print('FAIL Android disclosure', case, reason)
+    raise AssertionError('Unexpected clipboard result')
+
+
+def verify_disclosure(case, field):
+    if case not in DISCLOSURES:
+        raise ValueError('Unknown disclosure test')
+    print('CHECK Android disclosure', case)
+    # Let the instrumented test submit once, after the test runner is ready.
+    title = '验证并查看'
+    fill_field(title, 0, 1, MASTER)
+    submit = available(wait_ui(title), title)
+    x, y = center(submit)
+    if x <= 0 or y <= 0 or submit.get('enabled') != 'true':
+        raise RuntimeError('Submit control is not available')
+    # A second process reads the mask without reusing the first WebView tree.
+    # Require both runs to finish before even the earliest possible automatic
+    # expiry. Only the first process receives the submit coordinates.
+    start = time.monotonic()
+    for params in [('-e', 'submitX', str(x), '-e', 'submitY', str(y)), ('-e', 'mode', 'mask')]:
+        result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
+                       *params, '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
+        if 'OK (1 test)' not in result:
+            # Never print raw instrumentation output. Assertion markers come from
+            # VerifyDisclosure and must be matched against this exact allowlist.
+            marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|REPROMPT|HIDE|HIDDEN|DEADLINE)\b',
+                               result)
+            print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
+            raise RuntimeError('Authorized view or one-click copy failed')
+    if time.monotonic() - start >= 15:
+        print('FAIL Android disclosure', case, 'DEADLINE')
+        raise AssertionError('Could not distinguish manual hide from expiry')
+    check_paste(case, field)
+    print('PASS Android disclosure and clipboard', case)
 
 
 def verify_secrets():
-    nodes = wait_ui('取消收藏 示例邮箱')
-    tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
+    open_example()
     copy_test_code()
     wait_ui('查看密码')
     print('PASS Android live TOTP and direct copy without a master prompt')
@@ -175,7 +246,7 @@ def verify_secrets():
         press('查看' + title)
         fill_and_submit('验证并查看', 'WrongMasterTest')
         wait_ui('密码不正确或加密数据已损坏。')
-        verify_disclosure(case)
+        verify_disclosure(case, title)
         press('复制' + title)
         fill_and_submit('验证并复制', MASTER)
         wait_ui('查看' + title)
