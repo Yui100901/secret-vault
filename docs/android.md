@@ -1,14 +1,23 @@
 # Android 安装与构建
 
-首轮提供 ARM64 测试 APK。最低系统为 Android 7.0（API 24），设备还需要能运行现代网页的 Android System WebView。CI 的 x86_64 版只供模拟器验证。应用标识为 `com.yui100901.secretvault`。
+手机安装包面向 ARM64。最低系统为 Android 7.0（API 24），设备还需要能运行现代网页的 Android System WebView。CI 的 x86_64 版只供模拟器验证。应用标识为 `com.yui100901.secretvault`。
 
 ## 安装与升级
+
+### 固定签名版
+
+1. 在 [Releases](https://github.com/Yui100901/secret-vault/releases) 选择提供固定签名 APK 的版本，下载 `Secret-Vault-<版本>-android-arm64-v8a.apk` 与同版 `SHA256SUMS`。1.0 计划采用此方式。不要把带 `-test` 的包当作升级包。
+2. 按 [SHA-256 核对步骤](../README.md#下载与安装)检查 APK。有 Android Build Tools 时可运行 `apksigner verify --verbose --print-certs 文件名.apk`，与可信来源的发布证书 SHA-256 指纹核对。文件摘要和证书指纹是两个不同的值。
+3. 升级前将加密备份保存在应用外并验证可恢复。用系统安装器打开 APK，核对应用和来源。包名、证书一致且新版构建号递增时才按覆盖升级流程操作。升级后用原主密码解锁，核对账号、动态码和排序。
+4. 若安装器提示冲突，先保留旧应用。**卸载或清除数据会删除本机密码本。** 从旧包导出 `.pvault`，在另一台可信设备导入并确认资料完整，之后才能考虑更换签名并迁回。详见[换机步骤](user-guide.md#导入与迁移)。
+
+### Actions 临时签名测试版
 
 1. 登录 GitHub，从 [Android test APK 工作流](https://github.com/Yui100901/secret-vault/actions/workflows/android.yml) 对应提交的成功构建中下载 ARM64 产物。解压得到 `Secret-Vault-<版本>-android-arm64-v8a-test.apk` 和同名 `.sha256` 文件。
 2. 在解压目录运行 `sha256sum -c *.apk.sha256`。Windows 可用 `Get-FileHash .\*.apk -Algorithm SHA256`，核对文件摘要和 GitHub 构建摘要。来源或摘要不符时停止安装。
 3. 将 APK 传到手机，用系统安装器打开，确认安装来源和应用名称。使用虚构账号试用，首次启动时创建主密码。系统支持时可选用强生物识别，稍后也可从「设置 → 安全与解锁」管理。
 
-**每次测试构建都使用临时签名，不同构建不能直接覆盖安装。** 私钥仅用于签名本次构建，随后删除。当前测试包没有正式分发签名。卸载或清除应用数据会删除私有密码本，请务必先导出 `.pvault`，在另一台设备上验证恢复，再卸载旧包。
+**Actions 每次构建的测试签名会变化。** 临时私钥在本次构建后删除。测试包之间或换到固定签名包时不能依赖覆盖升级，请按上面的换包步骤操作。
 
 本地文件位于应用私有目录的 `no_backup/vault.sqlite3`。Release APK 不申请网络或全盘访问权限。相机仅在主动扫码时申请，拒绝后仍可手动输入或使用图片。系统自动备份和设备间复制均已禁用。请按[文件迁移与真机复核说明](android-native.md)操作。
 

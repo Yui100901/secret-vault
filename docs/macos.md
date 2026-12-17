@@ -4,14 +4,14 @@
 
 ## 下载与安装
 
-1. 登录 GitHub，打开 [macOS installer](https://github.com/Yui100901/secret-vault/actions/workflows/macos.yml)，选择目标提交对应的成功构建。下载并解压 `Secret-Vault-<版本>-macos-arm64`。其中包括 DMG、保留应用目录结构的 `.app.zip` 和一份校验文件，保留期为 30 天。
-2. 在解压目录打开「终端」，运行下面的命令。两个文件均应显示 `OK`，还要将校验值与目标提交的构建摘要核对。
-3. 打开 DMG，将 **Secret Vault** 拖到「应用程序」，推出磁盘映像后从 Finder 打开应用。也可在当前用户的 `~/Applications` 中安装。已使用 DMG 时无需再解压 `.app.zip`。
+**1.0 计划提供 macOS 试用包。** 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
+
+1. 从 [Releases](https://github.com/Yui100901/secret-vault/releases) 下载 `Secret-Vault-<版本>-macos-arm64.dmg` 或 `Secret-Vault-<版本>-macos-arm64.app.zip`，以及同版 `SHA256SUMS`。
+2. 在下载目录打开「终端」，运行 `shasum -a 256 Secret-Vault-*-macos-arm64.*`，对照同名文件核对摘要。来源不明或摘要不符时停止安装。
+3. 打开 DMG，将 **Secret Vault** 拖到「应用程序」，推出磁盘映像后从 Finder 启动。也可选择解压 APP.ZIP，将其中的应用移到「应用程序」。只安装一个副本。
 4. 初次使用时创建主密码。退出后再次打开，核对需输入主密码才能解锁。
 
-```sh
-shasum -a 256 -c Secret-Vault-*-macos-arm64.sha256
-```
+开发测试可从 [macOS installer](https://github.com/Yui100901/secret-vault/actions/workflows/macos.yml) 下载对应提交的成功构建。解压后用 `shasum -a 256 -c Secret-Vault-*-macos-arm64.sha256` 核对其中两个文件。
 
 **签名限制**　应用使用 ad hoc 临时签名，无 Developer ID 身份，未经 Apple 公证。下载的测试包可能因系统安全策略被拦截。校验文件和本地签名均不能确认开发者身份。请勿关闭系统安全功能。若设备策略要求经过公证的应用，请等待正式签名版本。
 
@@ -39,7 +39,7 @@ Touch ID 只用于解锁本机密码本。设置时先验证主密码，再实�
 - 本地数据库为 `~/Library/Application Support/com.yui100901.secretvault/vault.sqlite3`。在 Finder 按 ⇧⌘G 可直接进入所在目录。
 - 升级前导出加密备份，完全退出应用，再用新版替换原应用。重新启动后用原主密码解锁，确认关键账号、收藏顺序和动态码。
 - 将 `Secret Vault.app` 移到废纸篓会保留密码本。清理软件可能会额外删除应用数据，请先在新设备上确认备份可恢复。
-- 点击「导入」以系统对话框选择浏览器 CSV、JSON 或加密备份。换机时优先导出 `.pvault`，设置独立的备份密码。在目标设备建库并解锁，导入后复核记录。请勿将明文文件放入 iCloud 云盘。详见[迁移说明](../README.md#导入与迁移)。
+- 点击「导入」以系统对话框选择浏览器 CSV、JSON 或加密备份。换机时优先导出 `.pvault`，设置独立的备份密码。在目标设备建库并解锁，导入后复核记录。请勿将明文文件放入 iCloud 云盘。详见[迁移说明](user-guide.md#导入与迁移)。
 
 ## 构建与验证
 
@@ -63,6 +63,8 @@ pnpm run build:macos
 - 在具有相应签名权限和 Touch ID 的 Mac 上验证开启、取消、失败计数、锁屏中断、指纹变化以及主密码回退。仅在隔离测试用户下调整系统指纹。验证扫码授权、拒绝、退出取景和相机释放。
 
 ## Developer ID 签名与公证
+
+本节供以后具备发布身份和公证条件的稳定分发使用。1.0 的 macOS 试用包不具备这些条件。
 
 稳定分发采用独立的签名步骤。公用测试工作流仅使用临时签名，使用测试包检查正式核验会拒绝临时身份，并模拟公证拒绝和提交失败。它不接触正式签名凭据。
 
