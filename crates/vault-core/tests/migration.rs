@@ -415,6 +415,129 @@ fn transfer_scope_passwords_and_layout_survive_restart() -> Result<()> {
 }
 
 #[test]
+fn same_name_and_site_only_conflict_with_the_matching_login() -> Result<()> {
+    let login = |username: &str, password: &str| {
+        let mut draft = Draft::default();
+        draft.name = "Work".into();
+        draft.urls = vec!["https://work.example.test/login".into()];
+        draft.username = username.into();
+        draft.password = password.into();
+        draft
+    };
+    let dir = tempdir().unwrap();
+    let mut src = Vault::open(&dir.path().join("source"))?;
+    src.create(SOURCE)?;
+    src.save(login("bob", "incoming-b"), None, None)?;
+    let incoming = src
+        .save(login("alice", "incoming-a"), None, None)?
+        .layout
+        .all_ids;
+    let source = document(&mut src, SOURCE)?;
+
+    for (format, password) in [("json", None), ("encrypted", Some(FILE))] {
+        let data = src.export(format, SOURCE, password, None)?;
+        let path = dir.path().join(format);
+        let mut dst = Vault::open(&path)?;
+        dst.create(TARGET)?;
+        dst.save(login("carol", "local-c"), None, None)?;
+        let local = dst
+            .save(login("alice", "local-a"), None, None)?
+            .layout
+            .all_ids;
+        let version = dst.favorite(&local[1], true)?.version;
+        let before = document(&mut dst, TARGET)?;
+        let Review(plan) = dst.preview_import(&version, &data, password, || Ok(()))? else {
+            panic!("Expected a choice for Alice only")
+        };
+        assert_eq!((plan.total, plan.added, plan.issues.len()), (2, 1, 1));
+        let issue = &plan.issues[0];
+        assert_eq!((issue.row, issue.reason), (2, "conflict"));
+        assert_eq!(issue.target.as_ref(), Some(&local[1]));
+        dst.require_version(&version)?;
+        let Done(skipped) = dst.confirm_import(&plan.token, None, &[], || Ok(()))? else {
+            panic!()
+        };
+        assert_eq!((skipped.added, skipped.skipped), (1, 1));
+        assert_eq!(&skipped.state.layout.all_ids[2..], &incoming[..1]);
+
+        // Reimport: Bob now matches by ID. Keep only Alice's incoming copy.
+        let Review(plan) =
+            dst.preview_import(&skipped.state.version, &data, password, || Ok(()))?
+        else {
+            panic!()
+        };
+        assert_eq!(
+            plan.issues
+                .iter()
+                .map(|i| (i.row, i.reason))
+                .collect::<Vec<_>>(),
+            [(1, "sameId"), (2, "conflict")]
+        );
+        let Done(kept) = dst.confirm_import(&plan.token, None, &[2], || Ok(()))? else {
+            panic!()
+        };
+        assert_eq!((kept.added, kept.skipped), (1, 1));
+        drop(dst);
+        let mut dst = Vault::open(&path)?;
+        let state = dst.unlock(TARGET)?;
+        assert_eq!(state.layout.favorite_ids, [local[1].clone()]);
+        assert_eq!(state.layout.all_ids, [local, incoming.clone()].concat());
+        let after = document(&mut dst, TARGET)?;
+        for i in 0..2 {
+            assert!(after["entries"][i] == before["entries"][i]);
+            assert!(after["entries"][i + 2] == source["entries"][i]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn same_name_totp_only_accounts_coexist_and_reimport_targets_the_source_id() -> Result<()> {
+    let otp = |seed: &str| {
+        let mut draft = Draft::default();
+        draft.name = "Work".into();
+        draft.totp = seed.into();
+        draft
+    };
+    let dir = tempdir().unwrap();
+    let mut src = Vault::open(&dir.path().join("source"))?;
+    src.create(SOURCE)?;
+    let incoming = src.save(otp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), None, None)?;
+    let id = &incoming.layout.all_ids[0];
+    for (format, password) in [("json", None), ("encrypted", Some(FILE))] {
+        let data = src.export(format, SOURCE, password, None)?;
+        let path = dir.path().join(format);
+        let mut dst = Vault::open(&path)?;
+        dst.create(TARGET)?;
+        let local = dst.save(otp("JBSWY3DPEHPK3PXP"), None, None)?;
+        let Done(first) = dst.preview_import(&local.version, &data, password, || Ok(()))? else {
+            panic!("A shared display name alone must not block an import")
+        };
+        assert_eq!((first.added, first.skipped), (1, 0));
+        let Review(plan) = dst.preview_import(&first.state.version, &data, password, || Ok(()))?
+        else {
+            panic!()
+        };
+        assert_eq!(plan.issues.len(), 1);
+        assert_eq!(plan.issues[0].reason, "sameId");
+        assert_eq!(plan.issues[0].target.as_ref(), Some(id));
+        let Done(retry) = dst.confirm_import(&plan.token, None, &[], || Ok(()))? else {
+            panic!()
+        };
+        assert_eq!((retry.added, retry.skipped), (0, 1));
+        dst.require_version(&first.state.version)?;
+        drop(dst);
+        let mut dst = Vault::open(&path)?;
+        let state = dst.unlock(TARGET)?;
+        let original = &local.layout.all_ids[0];
+        assert_eq!(state.layout.all_ids, [original.clone(), id.clone()]);
+        assert!(dst.reveal(original, "totp", TARGET)? == "JBSWY3DPEHPK3PXP");
+        assert!(dst.reveal(id, "totp", TARGET)? == "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    }
+    Ok(())
+}
+
+#[test]
 fn same_id_beats_same_identity_and_only_new_copies_are_linked() -> Result<()> {
     let dir = tempdir().unwrap();
     let mut v = Vault::open(&dir.path().join("target"))?;
