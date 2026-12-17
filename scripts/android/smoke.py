@@ -161,7 +161,7 @@ def copy_test_code():
 DISCLOSURES = {
     'testKey': 'DEMO_KEY_NOT_REAL',
     'testSeed': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
-    'testCodes': '0012-00340000-0002',
+    'testCodes': '0012-0034\n0000-0002',
 }
 
 
@@ -170,10 +170,15 @@ def open_example():
     tap(next(n for n in nodes if label(n).startswith('示例邮箱')))
 
 
-def check_paste(case):
+def check_paste(case, title):
     # Only on the isolated AVD. Leave the detail view after confirming that
     # the field is hidden, then paste into the app's own empty search field.
-    shell('input', 'keyevent', 'KEYCODE_BACK')
+    masked = wait_ui('查看' + title)
+    if (available(masked, '验证并复制') or available(masked, '隐藏' + title)
+            or any(value in label(node) for node in masked for value in DISCLOSURES[case].splitlines())):
+        print('FAIL Android disclosure', case, 'MASK')
+        raise AssertionError('Sensitive content was not hidden')
+    tap(available(masked, '返回列表'))
     nodes = wait_ui('我的账号')
     if available(nodes, '清空搜索'):
         raise RuntimeError('Expected an empty search field')
@@ -185,7 +190,7 @@ def check_paste(case):
         clear = available(nodes, '清空搜索')
         if not clear:
             continue
-        matches = any(''.join(label(n).split()) == DISCLOSURES[case]
+        matches = any(''.join(label(n).split()) == DISCLOSURES[case].replace('\n', '')
                       for n in nodes if n['class'] == 'android.widget.EditText')
         tap(clear)
         if matches:
@@ -196,7 +201,7 @@ def check_paste(case):
     raise AssertionError('Unexpected clipboard result')
 
 
-def verify_disclosure(case):
+def verify_disclosure(case, field):
     if case not in DISCLOSURES:
         raise ValueError('Unknown disclosure test')
     print('CHECK Android disclosure', case)
@@ -213,11 +218,11 @@ def verify_disclosure(case):
     if 'OK (1 test)' not in result:
         # Never print raw instrumentation output. Assertion markers come from
         # VerifyDisclosure and must be matched against this exact allowlist.
-        marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|CONFIRM|REPROMPT|HIDE|HIDDEN)\b',
+        marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|REPROMPT|HIDE|HIDDEN|DEADLINE)\b',
                            result)
         print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
         raise RuntimeError('Authorized view or one-click copy failed')
-    check_paste(case)
+    check_paste(case, field)
     print('PASS Android disclosure and clipboard', case)
 
 
@@ -231,7 +236,7 @@ def verify_secrets():
         press('查看' + title)
         fill_and_submit('验证并查看', 'WrongMasterTest')
         wait_ui('密码不正确或加密数据已损坏。')
-        verify_disclosure(case)
+        verify_disclosure(case, title)
         press('复制' + title)
         fill_and_submit('验证并复制', MASTER)
         wait_ui('查看' + title)

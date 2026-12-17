@@ -48,24 +48,28 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
 
             long deadline = SystemClock.elapsedRealtime() + 12_000;
             phase = "OPEN";
-            while (!control("隐藏" + label).exists()) waitForUpdate(deadline);
+            UiObject hide = control("隐藏" + label);
+            while (!hide.exists()) {
+                waitForUpdate(deadline);
+                hide = control("隐藏" + label);
+            }
             // WebView can expose the new button before its adjacent text node.
             phase = "CONTENT";
             while (!contains(fixture)) waitForUpdate(deadline);
 
             phase = "COPY";
             check(control("复制" + label).click());
-            // The host checks the actual clipboard via paste after hiding the
-            // field. A transient WebView toast need not appear in this tree.
             phase = "REPROMPT";
             check(!control("验证并复制").exists());
-            phase = "CONFIRM";
-            while (!control("复制" + label).isEnabled()) waitForUpdate(deadline);
-            check(control("隐藏" + label).exists());
+
+            // Reuse the matched selector, not a stale coordinate. Only the
+            // manual hide transition has to race the 15-second grant. A fresh
+            // host snapshot then checks the mask and absence of the fixture.
             phase = "HIDE";
-            check(control("隐藏" + label).click());
+            check(hide.click());
             phase = "HIDDEN";
-            while (!control("查看" + label).exists() || contains(fixture)) waitForUpdate(deadline);
+            while (hide.exists()) waitForUpdate(deadline);
+            phase = "DEADLINE";
             check(SystemClock.elapsedRealtime() < deadline);
         } catch (Exception ignored) {
             fail("SV_DISCLOSURE_" + phase);
