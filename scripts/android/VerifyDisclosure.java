@@ -17,20 +17,59 @@ public final class VerifyDisclosure extends UiAutomatorTestCase {
         return button.exists() ? button : new UiObject(vault.text(label));
     }
 
-    private void checkField(String label, String fixture) throws Exception {
-        Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0);
-        long deadline = SystemClock.elapsedRealtime() + 12_000;
-        while (!control("隐藏" + label).exists()) {
-            if (SystemClock.elapsedRealtime() >= deadline) fail("Field did not open");
-            SystemClock.sleep(100);
+    // These are the only diagnostics the host may report. Never send a node,
+    // an input or an exception message to the Actions log.
+    private String phase;
+
+    private void check(boolean ok) {
+        if (!ok) fail("SV_DISCLOSURE_" + phase);
+    }
+
+    private void waitForUpdate(long deadline) {
+        check(SystemClock.elapsedRealtime() < deadline);
+        SystemClock.sleep(75);
+    }
+
+    private boolean contains(String value) {
+        return new UiObject(vault.textContains(value)).exists()
+            || new UiObject(vault.descriptionContains(value)).exists();
+    }
+
+    private void checkField(String label, String fixture) {
+        Configurator.getInstance().setWaitForIdleTimeout(75).setWaitForSelectorTimeout(0)
+            .setActionAcknowledgmentTimeout(350);
+        try {
+            // Start instrumentation *before* requesting the short grant. The
+            // host has entered the password but has not pressed Submit.
+            phase = "SUBMIT";
+            long ready = SystemClock.elapsedRealtime() + 3_000;
+            while (!control("验证并查看").exists()) waitForUpdate(ready);
+            check(control("验证并查看").click());
+
+            long deadline = SystemClock.elapsedRealtime() + 12_000;
+            phase = "OPEN";
+            while (!control("隐藏" + label).exists()) waitForUpdate(deadline);
+            // WebView can expose the new button before its adjacent text node.
+            phase = "CONTENT";
+            while (!contains(fixture)) waitForUpdate(deadline);
+
+            phase = "COPY";
+            check(control("复制" + label).click());
+            phase = "CONFIRM";
+            while (!contains("已复制" + label)) {
+                if (control("验证并复制").exists()) fail("SV_DISCLOSURE_REPROMPT");
+                waitForUpdate(deadline);
+            }
+            phase = "REPROMPT";
+            check(!control("验证并复制").exists());
+            phase = "HIDE";
+            check(control("隐藏" + label).click());
+            phase = "HIDDEN";
+            while (!control("查看" + label).exists() || contains(fixture)) waitForUpdate(deadline);
+            check(SystemClock.elapsedRealtime() < deadline);
+        } catch (Exception ignored) {
+            fail("SV_DISCLOSURE_" + phase);
         }
-        // Assert only known fixture values. Do not print the accessibility tree.
-        assertTrue(new UiObject(vault.textContains(fixture)).exists()
-            || new UiObject(vault.descriptionContains(fixture)).exists());
-        assertTrue(control("复制" + label).click());
-        SystemClock.sleep(350);
-        assertFalse(control("验证并复制").exists());
-        assertTrue(control("隐藏" + label).click());
     }
 
     public void testKey() throws Exception { checkField("应用专用密钥", "DEMO_KEY_NOT_REAL"); }

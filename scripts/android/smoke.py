@@ -157,11 +157,21 @@ def copy_test_code():
 
 
 def verify_disclosure(case):
-    fill_and_submit('验证并查看', MASTER)
+    if case not in ('testKey', 'testSeed', 'testCodes'):
+        raise ValueError('Unknown disclosure test')
+    print('CHECK Android disclosure', case)
+    # Let the instrumented test submit once, after the test runner is ready.
+    fill_field('验证并查看', 0, 1, MASTER)
     result = shell('uiautomator', 'runtest', '/data/local/tmp/disclosure.jar',
                    '-c', 'qa.secretvault.VerifyDisclosure#' + case, '-s')
     if 'OK (1 test)' not in result:
-        raise RuntimeError('Authorized view or one-click copy failed: ' + case)
+        # Never print raw instrumentation output. Assertion markers come from
+        # VerifyDisclosure and must be matched against this exact allowlist.
+        marker = re.search(r'\bSV_DISCLOSURE_(SUBMIT|OPEN|CONTENT|COPY|CONFIRM|REPROMPT|HIDE|HIDDEN)\b',
+                           result)
+        print('FAIL Android disclosure', case, marker.group(1) if marker else 'RUNNER')
+        raise RuntimeError('Authorized view or one-click copy failed')
+    print('PASS Android disclosure', case)
 
 
 def verify_secrets():
