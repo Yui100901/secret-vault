@@ -2,7 +2,9 @@
 
 [English](android.en.md) · 简体中文 · [用户使用手册](user-guide.md)
 
-手机安装包面向 ARM64。最低系统为 Android 7.0（API 24），设备还需要能运行现代网页的 Android System WebView。CI 的 x86_64 版只供模拟器验证。应用标识为 `com.yui100901.secretvault`。
+1.0 面向 **Android 10 及以上的 ARM64 手机**，需要较新的 Android System WebView。应用标识为 `com.yui100901.secretvault`。
+
+本轮在 Android 17 ARM64 真机上测试，Android 15 仅在 x86_64 模拟器上测试，其他系统版本未验证。APK 仍保留 `minSdk 24` 的安装门槛。即使能安装，Android 10 以下系统也不在支持范围内。x86_64 版仅供模拟器验证。
 
 ## 安装与升级
 
