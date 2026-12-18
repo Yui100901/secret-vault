@@ -23,9 +23,9 @@ Secret Vault stores passwords, keys and one-time codes on your device. You can u
 | macOS 12+ Apple Silicon | `Secret-Vault-1.0.0-macos-arm64.dmg` | 试用，临时签名，未经公证 / Preview, ad hoc, not notarized |
 | macOS 12+ Apple Silicon | `Secret-Vault-1.0.0-macos-arm64.app.zip` | 试用，同一应用的压缩包 / Preview, ad hoc, not notarized |
 
-**测试范围**　本轮使用 Windows 10 22H2 x64 和 Android 17 ARM64 真机。Android 15 仅在 x86_64 模拟器上测试。Windows 11 和其他 Android 版本本轮未验证。Android 10 以下系统不在支持范围内。
+**测试范围**　本轮在已安装 WebView2 的 Windows 10 22H2 x64 标准账户和 Android 17 ARM64 真机上测试。Android 15 仅在 x86_64 模拟器上测试。Windows 11、全新 Windows 系统、缺少 WebView2 时的联网引导与断网提示，以及其他 Android 版本均未验证。Android 10 以下系统不在支持范围内。
 
-**Test coverage** — We tested on Windows 10 22H2 x64 and an Android 17 ARM64 phone. Android 15 checks ran only on an x86_64 emulator. Windows 11 and other Android versions remain unverified in this round. Versions below Android 10 are unsupported.
+**Test coverage** — We tested with a standard user account on Windows 10 22H2 x64 with WebView2 already installed and on an Android 17 ARM64 phone. Android 15 checks used an x86_64 emulator. We have not verified Windows 11, clean Windows installations or other Android versions. The online setup and offline prompts on systems without WebView2 also remain unverified. Versions below Android 10 are unsupported.
 
 ### 安装和升级
 

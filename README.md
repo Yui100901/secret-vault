@@ -19,7 +19,7 @@ Choose a file for your operating system and processor. Download `SHA256SUMS` fro
 | [Ubuntu 24.04, amd64](#linux-and-macos-previews) | `-linux-amd64.deb` | Unsigned preview |
 | [macOS 12 or later, Apple Silicon](#linux-and-macos-previews) | `-macos-arm64.dmg` or `-macos-arm64.app.zip` | Ad hoc signed preview, no notarization |
 
-**Test coverage** — We tested on Windows 10 22H2 x64 and an Android 17 ARM64 phone. Android 15 checks used an x86_64 emulator. Windows 11 and other Android versions remain unverified in this round.
+**Test coverage** — We tested with a standard user account on Windows 10 22H2 x64 with WebView2 already installed and on an Android 17 ARM64 phone. Android 15 checks used an x86_64 emulator. We have not verified Windows 11, clean Windows installations or other Android versions. The online setup and offline prompts on systems without WebView2 also remain unverified.
 
 **Linux and macOS are previews with limited testing. Installation, compatibility and reliability are not guaranteed.** Try them with sample data first. The project has not undergone an independent security audit.
 

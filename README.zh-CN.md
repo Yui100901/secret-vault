@@ -19,7 +19,7 @@
 | [Ubuntu 24.04，amd64](docs/linux.md) | `-linux-amd64.deb` | 未签名，试用 |
 | [macOS 12 及以上，Apple Silicon](docs/macos.md) | `-macos-arm64.dmg` 或 `-macos-arm64.app.zip` | 临时签名，未经公证，试用 |
 
-**测试范围**　本轮使用 Windows 10 22H2 x64 和 Android 17 ARM64 真机。Android 15 仅在 x86_64 模拟器上测试。Windows 11 和其他 Android 版本本轮未验证。
+**测试范围**　本轮在已安装 WebView2 的 Windows 10 22H2 x64 标准账户和 Android 17 ARM64 真机上测试。Android 15 仅在 x86_64 模拟器上测试。Windows 11、全新 Windows 系统、缺少 WebView2 时的联网引导与断网提示，以及其他 Android 版本均未验证。
 
 **Linux 和 macOS 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。** 请先用虚构数据验证。项目尚未经过独立安全审计。升级、换包或卸载前，先在应用外保存[可恢复的加密备份](docs/user-guide.md#整库备份与恢复)。
 
