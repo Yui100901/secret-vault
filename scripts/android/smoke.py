@@ -7,7 +7,8 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 
-APP = 'com.yui100901.secretvault'
+from residue import APP, check_storage
+
 MASTER = 'AndroidTestOnly123'
 FILE_PASSWORD = 'Synthetic-transfer-only-02'  # public fixture in tests/platform.rs
 assert os.environ.get('ANDROID_SERIAL') == 'emulator-5554'
@@ -337,6 +338,7 @@ def json_roundtrip():
     # Only clear the just-created synthetic vault on this workflow's private AVD.
     name = subprocess.check_output(['adb', 'emu', 'avd', 'name'], encoding='utf8')
     assert name.splitlines()[0].strip() == 'vault-ci'
+    check_storage(MASTER, FILE_PASSWORD)
     assert 'Success' in shell('pm', 'clear', APP)
     launch()
     enter_vault(True)
@@ -478,3 +480,6 @@ for check in (verify_secrets, csv_import, json_roundtrip, quick_totp):
         print('FAIL Android', check.__name__, type(exc).__name__, lines)
 if failed:
     raise SystemExit(1)
+
+# Also inspect the rebuilt vault after JSON import and a cold restart.
+check_storage(MASTER, FILE_PASSWORD)
