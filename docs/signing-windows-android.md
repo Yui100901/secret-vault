@@ -27,7 +27,7 @@ Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装�
 
 - 无密钥构建使用 `pnpm run build:windows --with-baseline`。将 `artifacts/windows/<版本>/*-setup.exe` 按原路径送到签名环境，保留测试用的 `baseline.exe` 在无密钥环境。
 - 发布账户在 `Cert:\CurrentUser\My` 中使用受保护的代码签名证书。指定完整的 `SV_WINDOWS_PUBLISHER` 证书 Subject、`SV_WINDOWS_CERT_SHA256` 和可信 RFC 3161 时间戳服务 `SV_WINDOWS_TIMESTAMP`。使用已安装 Windows SDK 的签名工具，在 PowerShell 7 执行 `./scripts/windows/sign.ps1`。输出位于 `artifacts/stable/windows/<版本>/`。
-- 在另一台一次性 GitHub 托管 Windows 运行器上按原路径放回最终 EXE 与摘要。按 Windows 安装包工作流准备基线、依赖和 `SV_TEST_RUNNER`，传入公开 Subject、证书指纹和签署完成后核准的安装包摘要 `SV_WINDOWS_SHA256`，执行 `./scripts/windows/test-user.ps1 -Stable`，覆盖普通用户安装、升级、启动、卸载及重装。仍须使用真实旧版完成 #51。
+- 在另一台一次性 GitHub 托管 Windows 运行器上按原路径放回最终 EXE 与摘要。按 Windows 安装包工作流准备基线、依赖和 `SV_TEST_RUNNER`，传入公开 Subject、证书指纹和签署完成后核准的安装包摘要 `SV_WINDOWS_SHA256`，执行 `./scripts/windows/test-user.ps1 -Stable`，覆盖普通用户安装、升级、启动、卸载及重装。历史升级记录见 [#51](https://github.com/Yui100901/secret-vault/issues/51)，按[变更范围](candidate.md#兼容性与设备验证)决定是否复测。
 - 下载后，在目标提交检出目录下设置同样的 `SV_WINDOWS_PUBLISHER`、`SV_WINDOWS_CERT_SHA256` 及 `SV_WINDOWS_SHA256`，从可信记录取得这三项。使用 PowerShell 7 执行 `./scripts/windows/verify-release.ps1 -Path <下载的安装包路径>`。脚本核对版本文件名、实际摘要、Authenticode 身份与时间戳，不启动安装程序。
 - 如需人工复核，执行 `Get-FileHash .\*.exe -Algorithm SHA256`。使用 `Get-AuthenticodeSignature .\*.exe | Format-List Status,SignerCertificate,TimeStamperCertificate` 查看签名，确认状态为 Valid，发布者和安装确认框符合预期。用 `(Get-AuthenticodeSignature .\*.exe).SignerCertificate.GetCertHashString('SHA256')` 核对指纹。
 

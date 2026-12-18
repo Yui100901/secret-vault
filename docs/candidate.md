@@ -18,7 +18,6 @@ cargo fmt --all -- --check
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked -p vault-core -- --test-threads=2
-bash scripts/compatibility/test-upgrade.sh
 pnpm run build:desktop:debug
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol
 git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
@@ -41,9 +40,11 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 ## 兼容性与设备验证
 
-[旧库兼容性测试](../scripts/compatibility/test-upgrade.sh) 使用仓库历史中的 v0.2.0 源码（bc51f21）和当时的依赖锁文件，在临时目录生成虚构库。当前核心只打开其副本，核对两套布局、关联、凭据和 TOTP，再改密重启、恢复快照并分别导入两版加密文件。最后逐字节检查原库。运行时需在本机保留该提交，脚本退出后删除临时目录。
+1.0 发布后推荐使用最新正式版，不建议继续使用 0.x。日常验收以当前版本和本次变更为准。Windows 真实旧版升级记录见 [#51](https://github.com/Yui100901/secret-vault/issues/51)。无需逐个重测 0.x 版本。安装、覆盖升级、加密迁移、恢复和失败时保护原库的检查仍按受影响范围执行。CI 的 0.0.0 基线是用同一份源码生成的低版本安装包，只用于验证安装流程。
 
-安装版验收时，保留 v0.2.0 原库和一份已验证可恢复的加密备份，在隔离环境验证升级。CI 的 0.0.0 是同源码的低版本测试包，不能证明真实旧版升级成功。旧库和迁移文件的区别见[格式表](user-guide.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
+**按需复核 v0.2.0。** 涉及旧库读写、迁移格式或具体升级问题时，可手动运行 `Verify Secret Vault` 并勾选 `legacy_v020`，或在包含提交 `bc51f21` 的本地仓库执行 `bash scripts/compatibility/test-upgrade.sh`。[脚本](../scripts/compatibility/test-upgrade.sh)在临时目录创建虚构库，只操作副本，核对迁移、改密、重启、快照恢复和原库完整性。普通 PR 和主分支推送默认跳过这项历史检查。
+
+升级前保留原库和一份已验证可恢复的加密备份。旧库和迁移文件的区别见[格式表](user-guide.md#导入与迁移)。改密前的整库快照仍需当时的主密码，迁移文件仍需独立的文件口令。JSON 包含完整明文，CSV 仅适合交换部分字段。
 
 | 优先级 | 环境与运行时 | 待实测内容 |
 | --- | --- | --- |

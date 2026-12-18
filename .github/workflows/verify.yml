@@ -9,6 +9,10 @@ on:
         description: Previous release tag for a candidate upgrade check
         type: string
         required: false
+      legacy_v020:
+        description: Also check a historical v0.2.0 vault in isolation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ jobs:
           grep '^test result:' "$RUNNER_TEMP/core.log" >> "$GITHUB_STEP_SUMMARY"
           echo 'installed_vault runs separately in Linux and macOS installer smoke tests.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upgrade a real v0.2.0 core database in isolation
+        if: github.event_name == 'workflow_dispatch' && inputs.legacy_v020
         run: bash scripts/compatibility/test-upgrade.sh
       - if: always()
         run: git diff --exit-code HEAD -- Cargo.lock src-tauri/Cargo.lock
