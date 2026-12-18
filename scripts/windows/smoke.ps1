@@ -114,6 +114,11 @@ Assert-Check (((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -eq 
     ((Get-Digest $exe) -eq $upgradedBinary) -and ((Get-Digest $database) -eq $before)) 'Downgrade left app and database intact'
 Test-InstalledApp upgrade
 $before = Get-Digest $database
+# On this disposable profile, a noninteractive switch must not bypass the
+# local vault warning. The NSIS launcher can exit before its child uninstaller.
+Start-Process -FilePath $uninstaller -ArgumentList '/S', '/DELETEAPPDATA' -WindowStyle Hidden -Wait
+Assert-Check ((Test-Path $uninstallKey) -and (Test-Path $uninstaller) -and
+    ((Get-Digest $exe) -eq $upgradedBinary) -and ((Get-Digest $database) -eq $before)) 'Silent deletion refused before removing app or vault'
 Uninstall-Package
 Assert-Check ((Get-Digest $database) -eq $before) 'Default uninstall preserved the database byte for byte'
 if (!$Stable) {
