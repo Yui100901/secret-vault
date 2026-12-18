@@ -15,9 +15,11 @@ Choose a file for your operating system and processor. Download `SHA256SUMS` fro
 | Platform | Choose one file ending in | Distribution |
 | --- | --- | --- |
 | [Windows 10 22H2 or 11, x64](#windows) | `-windows-x64-setup.exe` or `-windows-x64-portable.zip` | Unsigned installer and portable app |
-| [Android 7.0 or later, ARM64](docs/android.en.md) | `-android-arm64-v8a.apk` | APK signed with the project's long-term release certificate |
+| [Android 10 or later, ARM64](docs/android.en.md) | `-android-arm64-v8a.apk` | APK signed with the project's long-term release certificate |
 | [Ubuntu 24.04, amd64](#linux-and-macos-previews) | `-linux-amd64.deb` | Unsigned preview |
 | [macOS 12 or later, Apple Silicon](#linux-and-macos-previews) | `-macos-arm64.dmg` or `-macos-arm64.app.zip` | Ad hoc signed preview, no notarization |
+
+**Test coverage** — We tested on Windows 10 22H2 x64 and an Android 17 ARM64 phone. Android 15 checks used an x86_64 emulator. Windows 11 and other Android versions remain unverified in this round.
 
 **Linux and macOS are previews with limited testing. Installation, compatibility and reliability are not guaranteed.** Try them with sample data first. The project has not undergone an independent security audit.
 

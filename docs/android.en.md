@@ -2,7 +2,9 @@
 
 English · [简体中文](android.md) · [User guide](user-guide.en.md) · [Security](../SECURITY.en.md)
 
-The phone build targets ARM64, Android 7.0 (API 24) or later and a modern Android System WebView. The x86_64 build is for emulator tests. The application ID is `com.yui100901.secretvault`.
+Secret Vault 1.0 targets **ARM64 phones running Android 10 or later** with a recent Android System WebView. The application ID is `com.yui100901.secretvault`.
+
+We tested on an Android 17 ARM64 phone. Android 15 checks ran only on an x86_64 emulator. Other Android versions remain unverified. The APK retains `minSdk 24` for installation. Versions below Android 10 are unsupported even if the APK installs. The x86_64 build is for emulator tests only.
 
 ## Install and upgrade
 

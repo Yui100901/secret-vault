@@ -17,11 +17,15 @@ Secret Vault stores passwords, keys and one-time codes on your device. You can u
 | 系统 / Platform | 文件 / File | 使用说明 / Notes |
 | --- | --- | --- |
 | Windows 10 22H2 / 11 x64 | `Secret-Vault-1.0.0-windows-x64-setup.exe` | 未签名安装版 / Unsigned installer |
-| Windows x64 | `Secret-Vault-1.0.0-windows-x64-portable.zip` | 未签名免安装版 / Unsigned portable app, WebView2 required |
-| Android 7.0+ ARM64 | `Secret-Vault-1.0.0-android-arm64-v8a.apk` | 固定签名 / Signed with the Android release key |
+| Windows 10 22H2 / 11 x64 | `Secret-Vault-1.0.0-windows-x64-portable.zip` | 未签名免安装版，需 WebView2 / Unsigned portable app, WebView2 required |
+| Android 10+ ARM64 | `Secret-Vault-1.0.0-android-arm64-v8a.apk` | 固定签名 / Signed with the Android release key |
 | Ubuntu 24.04 amd64 | `Secret-Vault-1.0.0-linux-amd64.deb` | 试用，未签名 / Preview, unsigned |
 | macOS 12+ Apple Silicon | `Secret-Vault-1.0.0-macos-arm64.dmg` | 试用，临时签名，未经公证 / Preview, ad hoc, not notarized |
 | macOS 12+ Apple Silicon | `Secret-Vault-1.0.0-macos-arm64.app.zip` | 试用，同一应用的压缩包 / Preview, ad hoc, not notarized |
+
+**测试范围**　本轮使用 Windows 10 22H2 x64 和 Android 17 ARM64 真机。Android 15 仅在 x86_64 模拟器上测试。Windows 11 和其他 Android 版本本轮未验证。Android 10 以下系统不在支持范围内。
+
+**Test coverage** — We tested on Windows 10 22H2 x64 and an Android 17 ARM64 phone. Android 15 checks ran only on an x86_64 emulator. Windows 11 and other Android versions remain unverified in this round. Versions below Android 10 are unsupported.
 
 ### 安装和升级
 
