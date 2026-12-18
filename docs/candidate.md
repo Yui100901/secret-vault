@@ -48,7 +48,8 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 | 优先级 | 环境与运行时 | 待实测内容 |
 | --- | --- | --- |
-| 优先 | Windows 10 22H2 x64，WebView2 | 未签名 EXE 与免安装 ZIP、标准用户、缺失运行时、真实升级、锁屏、切换用户与睡眠。Windows 11 本轮暂缓专项验证 |
+| 优先 | Windows 10 22H2 x64，已安装 WebView2 | 标准用户下的未签名 EXE 与免安装 ZIP、真实升级、卸载与恢复、用户隔离、锁屏、切换用户、睡眠与休眠 |
+| 待补测 | Windows 11、全新 Windows 系统、缺少 WebView2 的系统 | 本轮未验证。后续用独立环境核对缺少运行时时的联网引导与断网提示，见 [#122](https://github.com/Yui100901/secret-vault/issues/122) |
 | 优先 | Android 10+ ARM64，系统 WebView | 同证书升级、系统连续重试与锁定恢复、文档选择器、后台、锁屏及与 Windows 双向迁移。分开记录 Android 17 真机和 Android 15 x86_64 模拟器结果，其他版本标为未验证 |
 | 1.0 试用，完整签收待办 | Ubuntu 24.04 amd64，WebKitGTK 4.1 | X11 与 Wayland 会话通知和多用户隔离 |
 | 1.0 试用，完整签收待办 | macOS 12+ Apple Silicon，系统 WebKit | Finder 启动、系统拦截提示、未来的公证下载、锁屏及真实双向迁移 |
