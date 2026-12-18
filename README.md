@@ -44,7 +44,9 @@ Both packages require WebView2. Windows may display an unknown publisher warning
 
 For one Windows user, the installed, portable and desktop development builds share `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`. Run only one at a time. Copying or deleting the program folder leaves the vault in place.
 
-To upgrade, close the app and run the newer installer as the same Windows user. Downgrades are blocked. Unlock with your existing master password and check the contents. The uninstaller keeps the vault by default. Selecting the option to delete app data removes the local vault.
+To upgrade, close the app and run the newer installer as the same Windows user. Downgrades are blocked. Unlock with your existing master password and check the contents.
+
+The uninstaller keeps your vault by default. **Confirming deletion of app data permanently removes the vault shared by the installed and portable apps.** Choose **No** to cancel and keep both the app and the vault. Save and verify an encrypted backup outside the app before deleting data.
 
 ## Android
 
