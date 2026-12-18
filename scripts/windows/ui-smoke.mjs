@@ -391,7 +391,19 @@ async function main() {
     stage = 'connect to isolated WebView2'
     const target = await attach(child, port)
     browser = target.browser
+    // Simulate offline use in this WebView2 only. The runner stays connected
+    // and the native vault still handles the same unlock and disclosure checks.
+    if (phase === 'reinstall') {
+      stage = 'put the reinstalled app WebView2 offline'
+      await target.page.context().setOffline(true)
+      await target.page.waitForFunction(() => navigator.onLine === false)
+    }
     await exercise(target.page, child)
+    if (phase === 'reinstall') {
+      stage = 'verify WebView2 stayed offline through lock'
+      check(await target.page.evaluate(() => navigator.onLine === false))
+      console.log('PASS reinstalled app with WebView2 offline: unlock, records, TOTP, disclosure and lock')
+    }
     stage = 'close installed app and remove temporary WebView2 profile'
   } finally {
     try {
