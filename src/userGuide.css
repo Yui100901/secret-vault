@@ -1,0 +1,81 @@
+.welcome footer > span, .side-note > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+button.ghost.guide-link {
+  color: var(--accent);
+  flex: none;
+  font-size: 13px;
+  padding-inline: 4px;
+  margin-left: auto;
+}
+button.guide-link svg { color: currentColor }
+.guide-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  background: var(--wash);
+  border-bottom: 1px solid var(--line);
+}
+.guide-nav select { min-width: 0; flex: 1; text-overflow: ellipsis }
+.guide-nav button { flex: none }
+.guide-text {
+  height: min(640px, 100vh - 205px);
+  height: min(640px, 100dvh - 205px);
+  min-height: 120px;
+  padding: 20px 24px 28px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: 14px;
+}
+.guide-text:focus-visible { outline-offset: -3px }
+.guide-text h3 { font-size: 20px }
+.guide-text h4 { font-size: 16px; margin: 22px 0 0 }
+.guide-text > div { margin-top: 14px }
+.guide-text :is(ol,ul) { margin: 0; padding-inline-start: 22px }
+.guide-text li + li { margin-top: 10px }
+.guide-text li::marker { color: var(--accent); font-weight: 600 }
+.guide-text code { font: .93em var(--mono); background: var(--wash); padding: 1px 3px }
+.guide-text img { display: block; width: 100%; border-radius: 8px; border: 1px solid var(--line) }
+.guide-text table { width: 100%; border-collapse: collapse; font-size: 13px }
+.guide-text :is(th,td) {
+  text-align: left;
+  vertical-align: top;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+}
+.guide-text th { background: var(--wash) }
+.guide-text .guide-jump {
+  display: inline;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: normal;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  border-radius: 3px;
+}
+@media (max-width: 540px) {
+  .guide-nav { padding: 8px 12px; gap: 4px }
+  .guide-text { padding: 16px }
+  .guide-text thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden }
+  .guide-text :is(table,tbody,tr,td) { display: block }
+  .guide-text tr { border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+  .guide-text tr + tr { margin-top: 10px }
+  .guide-text td { border: 0; padding: 6px 11px 8px }
+  .guide-text td:first-child { background: var(--wash); font-weight: 600 }
+  .guide-text td + td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+}

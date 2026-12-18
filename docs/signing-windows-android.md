@@ -15,7 +15,7 @@ Windows x64 从 1.0 起同时发布未签名的 NSIS 安装包与 ZIP 免安装�
 
 1. 用 `pnpm run build:windows --with-baseline` 构建。标准用户任务核对安装、升级、卸载和重装，从 ZIP 解压唯一的主程序，比较安装后主程序的摘要，验证免安装方式能打开同一用户的库。测试基线不发布。
 2. 在可信的对应提交检查构建记录和两份文件的 SHA-256。用 PowerShell 7 在签收时、从草稿下载后、从公开 Release 下载后各执行一次下面的命令。两个参数来自已核准的构建记录，不能临时从下载目录计算后传入。
-3. 发布说明列明未签名状态、WebView2 依赖、用户数据位置和升级步骤，参见[Windows 安装](../README.md#windows-安装)。
+3. 发布说明列明未签名状态、WebView2 依赖、用户数据位置和升级步骤，参见[Windows 安装](../README.zh-CN.md#windows-安装)。
 
 ```powershell
 ./scripts/windows/verify-unsigned.ps1 -Directory <下载目录> -InstallerSha256 <EXE摘要> -PortableSha256 <ZIP摘要>

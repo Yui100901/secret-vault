@@ -4,7 +4,9 @@
 
 ## Secret Vault 1.0.0
 
-Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册，没有云同步。[安装步骤](https://github.com/Yui100901/secret-vault#下载与安装) · [使用手册](https://github.com/Yui100901/secret-vault/blob/main/docs/user-guide.md) · [安全说明](https://github.com/Yui100901/secret-vault/blob/main/SECURITY.md)
+Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册，没有云同步。[安装步骤](https://github.com/Yui100901/secret-vault/blob/main/README.zh-CN.md#下载与安装) · [使用手册](https://github.com/Yui100901/secret-vault/blob/main/docs/user-guide.md) · [安全说明](https://github.com/Yui100901/secret-vault/blob/main/SECURITY.md)
+
+Secret Vault stores passwords, keys and one-time codes on your device. You can use it without signing up. There is no cloud sync. [Installation](https://github.com/Yui100901/secret-vault#download-and-install) · [User guide](https://github.com/Yui100901/secret-vault/blob/main/docs/user-guide.en.md) · [Security](https://github.com/Yui100901/secret-vault/blob/main/SECURITY.en.md)
 
 **1.0 的正式验收范围仅包括 Windows x64 和 Android ARM64。Linux 和 macOS 提供试用包，尚未经过大量测试，无法保证安装、兼容性或运行稳定性。请先使用虚构数据，并保留验证过的加密备份。**
 

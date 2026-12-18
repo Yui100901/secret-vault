@@ -1,4 +1,8 @@
 export const zhCN = {
+  userGuide: '使用手册',
+  guideChapter: '手册章节',
+  previousChapter: '上一章',
+  nextChapter: '下一章',
   snapshots:'整库备份与恢复', backupShort:'整库备份', restoreStart:'从快照恢复整库',
   startImport:'导入已有账号', startNew:'新建空密码本', createImport:'创建后导入',
   startHelp:'先为本机新库设置主密码，再选择浏览器 CSV、明文 JSON 或 .pvault。加密迁移文件另有文件密码。明文文件含敏感数据，请妥善保管。',
