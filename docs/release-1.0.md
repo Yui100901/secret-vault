@@ -23,6 +23,7 @@ Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册�
 
 ### 安装和升级
 
+- 1.0 发布后，Windows 和 Android 用户请使用最新正式版，不建议继续使用 0.x。若要迁出 0.x 的数据，请先在应用外保存加密备份，在隔离的密码本中验证恢复结果，再更换版本。
 - 从本项目 Releases 下载所选文件和 `SHA256SUMS`，核对同名文件的 SHA-256。摘要不能证明发布者身份。来源或摘要异常时停止安装。本项目尚未经过独立安全审计。
 - **Windows** 可能提示发布者未知。安装版可引导下载 WebView2，免安装版解压后运行 `secret-vault.exe`。同一 Windows 用户的两种版本共用 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。升级前备份并退出应用，切勿同时运行。ZIP 不包含个人数据。
 - **Android** 升级前核对证书。相同包名、相同证书的旧版可按升级流程操作。临时签名测试版可能冲突，卸载会清空本机库。先在应用外保存 `.pvault` 并验证能在另一台设备恢复。指纹重试与锁定由手机系统管理，主密码不会重置系统计数。
@@ -32,6 +33,7 @@ Secret Vault 将密码、密钥和动态验证码保存在本机。无需注册�
 
 ### Install and upgrade
 
+- Once 1.0 is available, use the latest stable release on Windows and Android. We recommend retiring 0.x builds. Before switching, save an encrypted backup outside the app and verify that you can restore it in a separate vault.
 - Download one package and `SHA256SUMS` from this project's Releases page. Match the SHA-256 for the exact filename. A checksum alone cannot identify the publisher. Stop if the source or hash is unexpected. The project has not had an independent security audit.
 - **Windows** may show an unknown publisher. The installer can download WebView2. For the portable build, extract the ZIP and run `secret-vault.exe`. Both builds use the same vault for your Windows user. Back up first and close the app before upgrading. The ZIP contains no personal data.
 - **Android** requires the same app ID and signing certificate for an in-place upgrade. Uninstalling a test build deletes its data. Export an encrypted backup outside the app and verify it on another device first. Android controls biometric retries and lockouts. Your vault password cannot reset the phone's counter.
