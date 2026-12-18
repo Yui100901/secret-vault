@@ -12,10 +12,11 @@ import { accountHint, accountName, Brand, clearSensitiveInputs, matchesAccount, 
 import { Snapshots } from './Snapshots'
 import { QuickTotp, QuickTotpButton } from './QuickTotp'
 import { SecuritySettings, SetupDevice, UnlockDevice, useDeviceStatus } from './Security'
+import { GuideButton, UserGuide } from './UserGuide'
 import './styles.css'
 import './security.css'
 
-type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'security' | 'snapshots' | 'quick'
+type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'security' | 'snapshots' | 'quick' | 'guide'
 const IDLE_MS = 5 * 60 * 1000
 
 type Enrollment = { enabled: boolean; importing: boolean }
@@ -29,6 +30,7 @@ function Welcome({ first, open, lock, enrollment, created }: {
 }) {
   const [importing, setImporting] = useState(false)
   const [restore, setRestore] = useState(false)
+  const [guide, setGuide] = useState(false)
   const [enroll, setEnroll] = useState(false)
   const { t } = useLanguage()
   const { busy, error, run } = useAction()
@@ -134,7 +136,11 @@ function Welcome({ first, open, lock, enrollment, created }: {
         </button>
       </div>}
       {first && restore && <Snapshots cancel={() => setRestore(false)} lock={lock} />}
-      <footer><ShieldCheck size={15} />{t.offline}</footer>
+      <footer>
+        <span><ShieldCheck size={15} />{t.offline}</span>
+        <GuideButton disabled={busy} open={() => setGuide(true)} />
+      </footer>
+      {guide && <UserGuide close={() => setGuide(false)} />}
     </section>
   </main>
 }
@@ -449,7 +455,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
               compact ? <Empty create={() => setPanel('new')} importFile={() => setPanel('import')} /> : t.noAccounts}
           </div>}
         </div>
-        <footer className="side-note"><ShieldCheck size={15} />{t.autoLock}</footer>
+        <footer className="side-note">
+          <span><ShieldCheck size={15} />{t.autoLock}</span>
+          <GuideButton disabled={busy} open={() => setPanel('guide')} />
+        </footer>
       </section>
       {showDetails && <section key={account?.id} className="detail-pane" aria-label={t.details}>
         {account ? !panel && <AccountDetails account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
@@ -470,6 +479,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         picking.current = value
         if (!value && document.hidden) lock()
       }} />}
+    {panel === 'guide' && <UserGuide close={close} />}
     {panel === 'security' && <SecuritySettings version={state.version} cancel={close} lock={lock} />}
     {panel === 'quick' && <QuickTotp {...dialogs} picking={coverQr} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs}

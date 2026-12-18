@@ -25,7 +25,7 @@ sudo apt install ./Secret-Vault-*-linux-amd64.deb
 
 ## 从源码构建
 
-按 [开发环境说明](../README.md#开发与验证) 准备 Node.js、pnpm、Rust 和系统依赖。在 Ubuntu 24.04 可使用下列命令。
+按 [开发环境说明](../README.zh-CN.md#开发与验证) 准备 Node.js、pnpm、Rust 和系统依赖。在 Ubuntu 24.04 可使用下列命令。
 
 ```sh
 sudo apt update

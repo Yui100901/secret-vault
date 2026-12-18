@@ -32,7 +32,7 @@ try {
       const f = path === '/' ? '/index.html' : path
       await route.fulfill({
         body: await readFile('dist' + f),
-        contentType: { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' }[
+        contentType: { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.png': 'image/png' }[
           extname(f)
         ],
       })

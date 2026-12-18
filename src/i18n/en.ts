@@ -1,6 +1,10 @@
 import type { Messages } from './zh-CN'
 
 export const en: Messages = {
+  userGuide: 'User guide',
+  guideChapter: 'Guide chapter',
+  previousChapter: 'Previous chapter',
+  nextChapter: 'Next chapter',
   snapshots:'Backup and restore', backupShort:'Backup', restoreStart:'Restore from a snapshot',
   startImport:'Import existing accounts', startNew:'Create an empty vault', createImport:'Create and import',
   startHelp:'Set a new master password on this device, then choose a browser CSV, plaintext JSON or .pvault file. Encrypted transfers have their own file password. Keep plaintext files private.',

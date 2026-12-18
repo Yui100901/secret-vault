@@ -1,54 +1,61 @@
 # Secret Vault
 
-离线个人密码本，用于管理账号、密码、密钥和动态验证码。数据保存在本机，无需注册，不提供云同步。
+English · [简体中文](README.zh-CN.md)
 
-[下载安装包](https://github.com/Yui100901/secret-vault/releases) · [用户使用手册](docs/user-guide.md) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
+Secret Vault is an offline password manager for accounts, passwords, keys and one-time codes. Each device stores its own vault. You don't need an online account. There is no cloud sync.
 
-## 下载与安装
+[Downloads](https://github.com/Yui100901/secret-vault/releases) · [User guide](docs/user-guide.en.md) · [Security](SECURITY.en.md) · [Development](#development-and-checks)
 
-**1.0 发布后，Windows 和 Android 用户请优先使用最新正式版。不建议继续使用 0.x 版本。** 已有数据的用户请先按[迁移说明](docs/user-guide.md#导入与迁移)备份并验证能恢复。
+## Download and install
 
-在 Releases 选择与系统和处理器匹配的文件，同时下载同版的 `SHA256SUMS`。实际附件以对应版本的发布页为准。[1.0 分发计划](docs/release-1.0.md)如下。
+**Once 1.0 is available, use the latest stable release on Windows and Android. We recommend moving off 0.x.** If you already have a vault, [back it up and verify the copy](docs/user-guide.en.md#import-and-migration) before upgrading, switching packages or uninstalling.
 
-| 平台及目标环境 | 选择一个文件 | 签名与支持范围 |
+Choose a file for your operating system and processor. Download `SHA256SUMS` from the same release. The table describes the [1.0 plan](docs/release-1.0.md). Check the release page for the files actually available.
+
+| Platform | Choose one file ending in | Distribution |
 | --- | --- | --- |
-| [Windows 10 22H2 / 11 x64](#windows-安装) | `-windows-x64-setup.exe` 或 `-windows-x64-portable.zip` | 两种均未签名，重点验收 |
-| [Android 7.0 及以上，ARM64](docs/android.md) | `-android-arm64-v8a.apk` | 固定发布证书，重点验收 |
-| [Ubuntu 24.04，amd64](docs/linux.md) | `-linux-amd64.deb` | 未签名，试用 |
-| [macOS 12 及以上，Apple Silicon](docs/macos.md) | `-macos-arm64.dmg` 或 `-macos-arm64.app.zip` | 临时签名，未经公证，试用 |
+| [Windows 10 22H2 or 11, x64](#windows) | `-windows-x64-setup.exe` or `-windows-x64-portable.zip` | Unsigned installer and portable app |
+| [Android 7.0 or later, ARM64](docs/android.en.md) | `-android-arm64-v8a.apk` | APK signed with the project's long-term release certificate |
+| [Ubuntu 24.04, amd64](#linux-and-macos-previews) | `-linux-amd64.deb` | Unsigned preview |
+| [macOS 12 or later, Apple Silicon](#linux-and-macos-previews) | `-macos-arm64.dmg` or `-macos-arm64.app.zip` | Ad hoc signed preview, no notarization |
 
-**Linux 和 macOS 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。** 请先用虚构数据验证。项目尚未经过独立安全审计。升级、换包或卸载前，先在应用外保存[可恢复的加密备份](docs/user-guide.md#整库备份与恢复)。
+**Linux and macOS are previews with limited testing. Installation, compatibility and reliability are not guaranteed.** Try them with sample data first. The project has not undergone an independent security audit.
 
-在下载目录计算所选文件的 SHA-256，逐位对照 `SHA256SUMS` 中**相同文件名**的一行。摘要能检查文件是否一致，不能证明发布者身份。来源不明或摘要不符时请停止安装。
+### Check the download
+
+Compare the SHA-256 digest of your download with the line for its **exact filename** in `SHA256SUMS`. Stop if the source is unclear or the digest differs. Matching digests alone cannot identify the publisher.
 
 ```powershell
-# Windows PowerShell
+# Windows PowerShell, in the download directory
 Get-FileHash .\Secret-Vault-* -Algorithm SHA256
 Get-Content .\SHA256SUMS
 ```
 
-Linux 使用 `sha256sum Secret-Vault-*`，macOS 使用 `shasum -a 256 Secret-Vault-*`。Android 可在电脑上核对后再传到手机。GitHub Actions 的测试产物另附 `.sha256`，其中 `-test.apk` 使用临时签名，不能作为固定签名版的升级包。
+On Linux run `sha256sum Secret-Vault-*`. On macOS run `shasum -a 256 Secret-Vault-*`. You can check the APK on a computer before transferring it to your phone. GitHub Actions test artifacts include separate `.sha256` files. A `-test.apk` uses a temporary certificate and cannot update a release-signed installation.
 
-## Windows 安装
+## Windows
 
-两种版本都使用 WebView2。系统可能提示发布者未知。
+Both packages require WebView2. Windows may display an unknown publisher warning.
 
-- **安装版**双击 EXE，按向导为当前用户安装，默认目录为 `%LOCALAPPDATA%\Secret Vault`。缺少 WebView2 时，引导程序需联网下载运行时。安装后从开始菜单启动。
-- **免安装版**在已有 WebView2 的电脑上将 ZIP 完整解压到独立文件夹，运行 `secret-vault.exe`。升级时退出应用并解压到新目录。请勿在压缩包内直接运行。
+- **Installer** — Run the EXE and follow the prompts. It installs for the current user under `%LOCALAPPDATA%\Secret Vault`. If WebView2 is missing, the bootstrapper needs an internet connection. Start the app from the Start menu.
+- **Portable** — On a computer with WebView2, extract the entire ZIP to a separate folder and run `secret-vault.exe`. Close the app before extracting a newer ZIP into a new folder. Avoid running inside the archive.
 
-同一 Windows 用户的安装版、免安装版和桌面开发版共用 `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`。请勿同时运行。复制或删除程序目录不会带走或清除密码本。
+For one Windows user, the installed, portable and desktop development builds share `%LOCALAPPDATA%\com.yui100901.secretvault\vault.sqlite3`. Run only one at a time. Copying or deleting the program folder leaves the vault in place.
 
-升级安装版时，退出应用，以原 Windows 用户运行新版 EXE。安装程序禁止降级。升级后用原主密码解锁并核对数据。卸载默认保留密码本，勾选删除应用数据会清除本机密码本。
+To upgrade, close the app and run the newer installer as the same Windows user. Downgrades are blocked. Unlock with your existing master password and check the contents. The uninstaller keeps the vault by default. Selecting the option to delete app data removes the local vault.
 
-## 其他平台安装
+## Android
 
-- **Android** 需要可用的 Android System WebView。用系统安装器打开 APK。只有包名和证书一致、版本符合要求才能正常覆盖升级。签名冲突时先按[换包步骤](docs/android.md#安装与升级)验证迁移，卸载或清除数据会删除本机密码本。
-- **Linux** 在下载目录用 `sudo apt install ./Secret-Vault-*-linux-amd64.deb` 安装单个目标包，详见 [Linux 安装](docs/linux.md)。
-- **macOS** 打开 DMG 或解压 APP.ZIP，把应用移到「应用程序」。系统可能阻止未公证的应用。请保留系统安全设置，详见 [macOS 安装](docs/macos.md)。
+Use the system package installer to open the APK. Android System WebView must be available. An in-place update requires a compatible version, the same application ID and the same signing certificate. **Uninstalling or clearing app data deletes the local vault.** If the certificates differ, follow [the migration steps](docs/android.en.md#install-and-upgrade) before removing anything.
 
-## 开发与验证
+## Linux and macOS previews
 
-项目使用 Tauri 2、React、TypeScript、Rust 和 SQLite。准备 Node.js 24、`package.json` 指定的 pnpm 11、稳定版 Rust 及 [Tauri 平台开发依赖](https://v2.tauri.app/start/prerequisites/)。Windows 使用 MSVC C++ 构建工具和 WebView2。请在独立测试用户下使用虚构数据。
+- **Ubuntu** — In a directory containing a single matching package, run `sudo apt install ./Secret-Vault-*-linux-amd64.deb`. See the [Linux build notes in Chinese](docs/linux.md).
+- **macOS** — Open the DMG or extract the APP.ZIP, then move Secret Vault to Applications. macOS may block an unnotarized app. Keep system protections enabled. See the [macOS build notes in Chinese](docs/macos.md).
+
+## Development and checks
+
+The project uses Tauri 2, React, TypeScript, Rust and SQLite. Install Node.js 24, the pnpm 11 version pinned in `package.json`, stable Rust and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/). Windows development requires MSVC C++ build tools and WebView2. Use a separate test user and fictional data.
 
 ```sh
 git clone https://github.com/Yui100901/secret-vault.git
@@ -57,7 +64,9 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-`pnpm dev` 只启动前端。建库、文件选择和剪贴板操作依赖原生进程。界面及[中英文文案](src/i18n)位于 `src`，平台适配位于 `src-tauri`，密码本核心位于 `crates/vault-core`。
+`pnpm dev` starts the frontend alone. Vault creation, file pickers and clipboard operations need the native process. The UI and [translations](src/i18n) live in `src`, platform integrations in `src-tauri` and the vault core in `crates/vault-core`.
+
+The app bundles the [English](docs/user-guide.en.md) and [Chinese](docs/user-guide.md) guides for offline reading. Update both files when instructions change. Each second-level heading becomes a chapter. Use plain paragraphs, lists, tables and local chapter links so the same content works on GitHub and in the app.
 
 ```sh
 pnpm check
@@ -68,13 +77,15 @@ node scripts/check-build.mjs
 pnpm run build:desktop:debug
 ```
 
-界面测试模拟原生调用，使用 Chrome 或 `SV_CHROME` 指向的 Chromium。桌面调试构建不创建安装包。在目标平台上按下表构建。
+UI tests simulate native calls and use Chrome or the Chromium executable specified by `SV_CHROME`. The desktop debug build produces no installer. Build release packages on the target platform.
 
-| 平台 | 命令 | 额外要求与产物 |
+| Platform | Command | Additional requirements and output |
 | --- | --- | --- |
-| Windows x64 | `pnpm run build:windows` | 默认路径的 7-Zip，生成 EXE 和 ZIP |
-| [Android](docs/android.md) | `pnpm run build:android` | JDK、SDK 和 NDK，生成测试 APK |
-| [Linux](docs/linux.md) | `pnpm run build:linux` | WebKitGTK 4.1 等依赖，生成 DEB |
-| [macOS](docs/macos.md) | `pnpm run build:macos` | Apple Silicon，生成 DMG 和 APP.ZIP |
+| Windows x64 | `pnpm run build:windows` | 7-Zip in its default location, EXE and ZIP |
+| [Android](docs/android.en.md) | `pnpm run build:android` | JDK, SDK and NDK, test APK |
+| Linux | `pnpm run build:linux` | WebKitGTK 4.1 and system dependencies, DEB |
+| macOS | `pnpm run build:macos` | Apple Silicon, DMG and APP.ZIP |
 
-[候选版本与构建核对](docs/candidate.md) · [Windows 分发与 Android 签名](docs/signing-windows-android.md) · [回退演练](docs/rollback-drill.md)
+[Snapshot and recovery details](docs/snapshots.en.md) · [Release plan in English and Chinese](docs/release-1.0.md)
+
+Maintainer notes in Chinese cover [candidate checks](docs/candidate.md), [Windows distribution and Android signing](docs/signing-windows-android.md) and [rollback practice](docs/rollback-drill.md).

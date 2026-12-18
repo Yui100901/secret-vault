@@ -1,5 +1,7 @@
 # Secret Vault 整库快照 v1
 
+[English](snapshots.en.md) · 简体中文 · [恢复步骤](user-guide.md#整库备份与恢复)
+
 从 0.6.0 开始支持，扩展名为 `.svault`。此格式与数据库 schema 2、库头格式 1、KDF 配置 1 对应，独立于迁移格式 `.pvault`。旧版应用不支持整库快照。若需单独的文件密码、账号子集或合并，请使用加密迁移。
 
 ## 二进制布局
