@@ -57,7 +57,7 @@ pub(super) fn open_browser(app: &AppHandle, url: &str) -> Result<()> {
     }
 }
 
-// JNI exports match MainActivity's no-argument instance methods. The Android
+// JNI exports match MainActivity's instance methods. The Android
 // main thread must not wait for file I/O, password verification or the clipboard.
 #[no_mangle]
 pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeLock(
@@ -67,6 +67,27 @@ pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeLock(
     if let Some(app) = APP.get() {
         if let Some(bridge) = app.try_state::<Bridge>() {
             bridge.lock_now(app);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_yui100901_secretvault_MainActivity_nativeBackground(
+    _: *mut c_void,
+    _: *mut c_void,
+    paused: jni::sys::jboolean,
+) {
+    use super::background::Event;
+    if let Some(app) = APP.get() {
+        if let Some(bridge) = app.try_state::<Bridge>() {
+            bridge.lifecycle(
+                app,
+                if paused != 0 {
+                    Event::Leave
+                } else {
+                    Event::Return
+                },
+            );
         }
     }
 }

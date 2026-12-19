@@ -54,9 +54,18 @@ Cancelling a supported picker returns to your draft without saving. Complete the
 | Select **Show all** | Verify to reveal the current account's sensitive fields for up to 120 seconds |
 | Change saved secrets, delete an account, export or change security settings | Verify the master password as prompted |
 
-You can copy a revealed value directly. Copying does not extend the timer. **Hide now**, switching accounts, returning to the list or losing window focus hides revealed values. After about 30 seconds, the app tries to clear the clipboard if its contents still match. Clipboard history, sync, other clipboard apps or closing Secret Vault early can leave copies.
+You can copy a revealed value directly. Copying does not extend the timer. Select **Hide now**, switch accounts or return to the list to hide revealed values. After about 30 seconds, the app tries to clear the clipboard if its contents still match. Clipboard history, sync, other clipboard apps or closing Secret Vault early can leave copies.
 
-The vault locks after five minutes of inactivity. Select **Lock** before leaving your device. On desktop, use Ctrl+F to search, Ctrl+N to add an account and Ctrl+L to lock. On macOS, use ⌘ in place of Ctrl. On Android, Back can hide a revealed field, close a dialog, return to the list, clear a search or lock the vault. Leaving the app normally locks it. The system file picker allows up to 90 seconds per request.
+The vault locks after five minutes of inactivity. Select **Lock** before leaving your device. On desktop, use Ctrl+F to search, Ctrl+N to add an account and Ctrl+L to lock. On macOS, use ⌘ in place of Ctrl. On Android, Back can hide a revealed field, close a dialog, return to the list, clear a search or lock the vault.
+
+### Background protection
+
+Open **Settings → Security and unlock → Background protection**. Adjust either setting, enter your current master password and select **Save and lock**. Both settings stay on this device and are excluded from transfers and snapshots.
+
+- **Hide passwords immediately in the background** is on by default. If you turn it off, you can return to a password revealed with its eye icon during the original 15 seconds. Switching apps never restarts that timer. The password remains visible in an unfocused desktop window. Other sensitive fields and anything revealed with **Show all** still hide immediately.
+- **Lock vault in the background** defaults to 30 seconds. Choose immediately, 15 or 30 seconds, or 1, 2 or 5 minutes. The timer starts when you leave the app on Android or the main window loses focus on desktop. Return before it expires to continue. After that, unlock again. Locking immediately always hides all revealed values.
+
+A manual lock, a system lock notification or five minutes of inactivity can end the session sooner. On Android, system authentication prompts and file pickers have their own time limits. You have up to 90 seconds to pick a file.
 
 ## Quick unlock and your master password
 
@@ -158,7 +167,7 @@ To save a snapshot, open **Backup** and select **Save encrypted snapshot**. Choo
 2. For an existing vault, enter its **current master password** and select **Verify and back up vault**. Save a separate rollback snapshot. Wait until the copy has been read back successfully.
 3. Enter the **master password from the time the source snapshot was created**. Select **Choose and check snapshot**, then choose the source `.svault`. Keep it distinct from the rollback copy you just made.
 4. Check the account count. In an empty vault, select **Confirm restore**. To replace an existing vault, select **Replace my entire vault**, then **Confirm replacement**. The app locks.
-5. Unlock with the source snapshot's master password. Check important accounts, links and order. Set up quick unlock again if needed. To roll back, repeat the procedure with the snapshot from step 2.
+5. Unlock with the source snapshot's master password. Check important accounts, links and order. Review background protection and set up quick unlock again if needed. To roll back, repeat the procedure with the snapshot from step 2.
 
 ## Troubleshooting
 

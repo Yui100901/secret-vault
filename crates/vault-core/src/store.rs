@@ -142,12 +142,60 @@ impl Store {
         Ok(result)
     }
 
-    /// Check the credentials without loading every entry on each touch or TOTP tick.
-    pub(crate) fn credentials_current(&self, snapshot: &Snapshot) -> Result<bool> {
+    /// Revoke other open sessions when the local policy or credentials change.
+    pub(crate) fn credentials_current(
+        &self,
+        snapshot: &Snapshot,
+        background_box: Option<&[u8]>,
+    ) -> Result<bool> {
         let tx = self.db.unchecked_transaction()?;
-        let valid = read_header(&tx)? == snapshot.header && read_device(&tx)? == snapshot.device;
+        let valid = read_header(&tx)? == snapshot.header
+            && read_device(&tx)? == snapshot.device
+            && read_background(&tx)?.as_deref() == background_box;
         tx.commit()?;
         Ok(valid)
+    }
+
+    pub(crate) fn background_box(&self) -> Result<Option<Vec<u8>>> {
+        read_background(&self.db)
+    }
+
+    pub(crate) fn set_background(
+        &mut self,
+        expected: &Snapshot,
+        previous: Option<&[u8]>,
+        sealed: &[u8],
+        check: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_snapshot(&tx)?.as_ref() != Some(expected)
+            || read_background(&tx)?.as_deref() != previous
+        {
+            return Err(Error::Conflict);
+        }
+        check()?;
+        // Optional local data, independent of the device enrollment schema.
+        // Replacing a vault deletes the old header and its preferences together.
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS vault_background (
+                vault_slot INTEGER PRIMARY KEY CHECK (vault_slot = 1)
+                    REFERENCES vault_header(slot) ON DELETE CASCADE,
+                settings_box BLOB NOT NULL
+            ) STRICT;",
+        )?;
+        one(tx.execute(
+            "INSERT INTO vault_background(vault_slot, settings_box) VALUES(1, ?1)
+             ON CONFLICT(vault_slot) DO UPDATE SET settings_box=excluded.settings_box",
+            [sealed],
+        )?)?;
+        if read_background(&tx)?.as_deref() != Some(sealed) {
+            return Err(Error::Corrupt);
+        }
+        check()?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn device_failure(&mut self, id: &str, kind: DeviceFailure) -> Result<bool> {
@@ -245,6 +293,23 @@ fn read_header(db: &Connection) -> Result<Header> {
         },
     )?;
     Ok(header)
+}
+
+fn read_background(db: &Connection) -> Result<Option<Vec<u8>>> {
+    if !db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='vault_background'")?
+        .exists([])?
+    {
+        return Ok(None);
+    }
+    // Distinguish an unreadable envelope from never having saved preferences.
+    // Reject oversized blobs before copying them into the process.
+    Ok(db.query_row(
+        "SELECT CASE WHEN length(settings_box) BETWEEN 41 AND 128 THEN settings_box ELSE X'' END
+         FROM vault_background WHERE vault_slot=1",
+        [],
+        |r| r.get(0),
+    ).optional()?)
 }
 
 fn read_device(db: &Connection) -> Result<Option<DeviceSlot>> {

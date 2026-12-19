@@ -41,7 +41,17 @@ fn request_and_response_contract() {
         serde_json::from_value::<Request>(json!({"op":"openWebsite","id":"test","position":1})),
         Ok(Request::OpenWebsite { position: 1, .. })
     ));
+    assert!(matches!(
+        serde_json::from_value::<Request>(json!({
+            "op":"setBackground","master":"demo","version":"v",
+            "settings":{"hidePassword":false,"lockSeconds":15}
+        })),
+        Ok(Request::SetBackground { .. })
+    ));
     for request in [
+        json!({"op":"setBackground","version":"v","settings":{"hidePassword":false,"lockSeconds":30}}),
+        json!({"op":"setBackground","master":"demo","settings":{"hidePassword":true,"lockSeconds":0}}),
+        json!({"op":"setBackground","master":"demo","version":"v","settings":{"hidePassword":false,"lockSeconds":301}}),
         json!({"op":"exportFile","format":"json","master":"demo","version":"v"}),
         json!({"op":"remove","id":"target","master":"demo"}),
         json!({"op":"enableDevice","version":"v"}),
@@ -130,9 +140,11 @@ fn test_bridge(path: &Path) -> Bridge {
         }),
         epoch: AtomicU64::new(0),
         view_epoch: AtomicU64::new(1),
-        issued: AtomicU64::new(0),
+        issued: Mutex::new(None),
+        background: Mutex::default(),
         clipboard: Mutex::new(None),
         file_operation: Mutex::new(()),
+        system_dialog: Mutex::new(()),
         camera_permit: Mutex::new(None),
         closing: AtomicBool::new(false),
     }
@@ -637,4 +649,44 @@ fn camera_permit_is_short_lived_single_use_and_revoked_by_lock() {
     grant(Instant::now());
     bridge.revoke();
     assert!(!bridge.take_camera_permission());
+}
+
+#[test]
+fn background_opt_out_preserves_only_an_issued_single_password() -> Result<()> {
+    let bridge = test_bridge(Path::new(":memory:"));
+    let master = "test-only-master";
+    let state = bridge.run(0, true, |v| v.create(master))?;
+    let ticket = bridge.view_epoch.load(Ordering::SeqCst);
+    *bridge.issued.lock().unwrap() = Some((ticket, true));
+    bridge.blur();
+    assert!(bridge.issued.lock().unwrap().is_none());
+    let epoch = bridge.current();
+    bridge.run(epoch, true, |v| {
+        v.set_background(
+            &state.version,
+            master,
+            vault_core::BackgroundSettings {
+                hide_password: false,
+                lock_seconds: 30,
+            },
+            || bridge.check(epoch),
+        )
+    })?;
+    bridge.run(bridge.current(), true, |v| v.unlock(master))?;
+    let epoch = bridge.current();
+    let ticket = bridge.view_epoch.load(Ordering::SeqCst);
+    *bridge.issued.lock().unwrap() = Some((ticket, true));
+    bridge.blur();
+    bridge.blur();
+    assert_eq!(bridge.check_view(ticket), Err(Error::Expired));
+    let current = bridge.view_epoch.load(Ordering::SeqCst);
+    assert_eq!(*bridge.issued.lock().unwrap(), Some((current, true)));
+    assert_eq!(bridge.current(), epoch);
+    // Show all, even on a record containing only a password, never qualifies.
+    *bridge.issued.lock().unwrap() = Some((current, false));
+    bridge.blur();
+    assert!(bridge.issued.lock().unwrap().is_none());
+    bridge.revoke();
+    assert_eq!(bridge.check(epoch), Err(Error::Locked));
+    Ok(())
 }

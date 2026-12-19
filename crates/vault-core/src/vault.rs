@@ -15,6 +15,8 @@ use std::{
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zeroize::Zeroizing;
 
+mod background;
+pub use background::BackgroundSettings;
 mod device;
 mod edit;
 mod provision;
@@ -52,6 +54,8 @@ pub struct Vault {
 
 struct Session {
     version: String,
+    background: BackgroundSettings,
+    background_box: Option<Vec<u8>>,
     pending: Option<import::Pending>,
     provision: Option<provision::Pending>,
     restore_permit: Option<String>,
@@ -125,6 +129,7 @@ impl Session {
         Ok(State {
             entries,
             layout,
+            background: self.background,
             version: self.version.clone(),
         })
     }
@@ -179,7 +184,10 @@ impl Vault {
         // Another process can change credentials while this session is open.
         // Revoke pending grants and the session before serving any data.
         if let Some(active) = &self.active {
-            if !self.store.credentials_current(&active.snapshot)? {
+            if !self
+                .store
+                .credentials_current(&active.snapshot, active.background_box.as_deref())?
+            {
                 self.lock();
                 return Err(Error::Locked);
             }
@@ -225,6 +233,8 @@ impl Vault {
         self.staged = None;
         self.initialized = true;
         self.active = Some(Session {
+            background: BackgroundSettings::default(),
+            background_box: None,
             pending: None,
             provision: None,
             restore_permit: None,
@@ -244,7 +254,10 @@ impl Vault {
     }
 
     fn start_session(&mut self, snapshot: Snapshot, daily: Daily) -> Result<State> {
+        let background_box = self.store.background_box()?;
         let mut session = Session {
+            background: BackgroundSettings::load(&daily, &snapshot, background_box.as_deref()),
+            background_box,
             pending: None,
             provision: None,
             restore_permit: None,
@@ -270,6 +283,11 @@ impl Vault {
                 .commit_checked(Some(&session.snapshot), &reset, || Ok(()))?;
             session.snapshot = reset;
         } else if self.store.load()?.as_ref() != Some(&session.snapshot) {
+            return Err(Error::Conflict);
+        }
+        // Policy is local and excluded from snapshots. Check it separately
+        // before publishing an unlock that may have taken time to authenticate.
+        if self.store.background_box()? != session.background_box {
             return Err(Error::Conflict);
         }
         self.active = Some(session);

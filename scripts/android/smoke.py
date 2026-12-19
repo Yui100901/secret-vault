@@ -21,7 +21,8 @@ def shell(*args):
 
 
 def launch():
-    shell('am', 'start', '-W', '-n', APP + '/.MainActivity')
+    # Resume the existing activity after Home instead of opening another copy.
+    shell('am', 'start', '-W', '--activity-single-top', '-n', APP + '/.MainActivity')
 
 
 def snapshot(documents=False):
@@ -101,6 +102,30 @@ def enter_vault(first):
     else:
         fill_and_submit('解锁', MASTER)
     wait_ui('我的账号')
+
+
+def background_lock():
+    # Neither screen-off nor process death should satisfy the timeout check.
+    pid = shell('pidof', APP).strip()
+    timeout = shell('settings', 'get', 'system', 'screen_off_timeout').strip()
+    shell('settings', 'put', 'system', 'screen_off_timeout', '120000')
+    try:
+        shell('input', 'keyevent', 'KEYCODE_HOME')
+        time.sleep(2)
+        launch()
+        wait_ui('我的账号')
+        print('PASS Android short background return keeps the vault open')
+        shell('input', 'keyevent', 'KEYCODE_HOME')
+        time.sleep(33)
+        launch()
+        assert pid and shell('pidof', APP).strip() == pid, 'Vault process restarted'
+        enter_vault(False)
+        print('PASS Android background lock and unlock after the default 30 seconds')
+    finally:
+        if timeout == 'null':
+            shell('settings', 'delete', 'system', 'screen_off_timeout')
+        else:
+            shell('settings', 'put', 'system', 'screen_off_timeout', timeout)
 
 
 def choose_document(filename=None):
@@ -446,11 +471,7 @@ assert not available(nodes, '选择并验证快照')
 print('PASS Android Back dismisses first-run snapshot restore without leaving setup')
 enter_vault(True)
 print('PASS Android offline creation in a fresh profile')
-shell('input', 'keyevent', 'KEYCODE_HOME')
-time.sleep(2)
-launch()
-enter_vault(False)
-print('PASS Android background lock and unlock')
+background_lock()
 shell('am', 'force-stop', APP)
 launch()
 enter_vault(False)

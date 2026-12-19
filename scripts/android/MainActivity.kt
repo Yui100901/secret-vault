@@ -22,6 +22,7 @@ class MainActivity : TauriActivity() {
     private var autofill: VaultAutofill? = null
     private var pausedForSystemDialog = false
     private external fun nativeLock()
+    private external fun nativeBackground(paused: Boolean)
     private external fun nativeFocused()
     private external fun nativeDeviceResult(ticket: Long, status: Int, output: ByteArray?)
 
@@ -97,11 +98,15 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onPause() {
-        // Android's permission and biometric sheets may temporarily pause the
-        // activity. Actual backgrounding still locks it and disposes all work.
+        // A matched system picker has its own deadline and must be
+        // cancelled if the activity actually stops. Ordinary app switching
+        // uses the vault's background policy.
         pausedForSystemDialog = device.showingSystemDialog
-        if (screenLocked() || (!documents.choosing && !pausedForSystemDialog &&
-                (device.busy || autofill?.pause() != true))) lockVault()
+        if (screenLocked()) lockVault()
+        else if (!documents.choosing && !pausedForSystemDialog) {
+            if (device.busy) lockVault()
+            else if (autofill?.pause() != true) nativeBackground(true)
+        }
         super.onPause()
     }
 
@@ -122,9 +127,9 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onResume() {
+        if (screenLocked()) lockVault() else nativeBackground(false)
         super.onResume()
         pausedForSystemDialog = false
-        if (screenLocked()) lockVault()
         autofill?.resume()
     }
 

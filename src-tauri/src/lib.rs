@@ -1,6 +1,7 @@
 //! Local IPC boundary. Native file paths and clipboard reads never enter the WebView.
 #[cfg(target_os = "android")]
 mod android;
+mod background;
 mod browser;
 mod device;
 #[cfg(target_os = "linux")]
@@ -80,6 +81,11 @@ enum Request {
     },
     Unlock {
         master: Secret,
+    },
+    SetBackground {
+        version: String,
+        master: Secret,
+        settings: vault_core::BackgroundSettings,
     },
     ChangeMaster {
         version: String,
@@ -264,9 +270,12 @@ struct Bridge {
     epoch: AtomicU64,
     // Revoke queued view/copy requests without waiting for password verification.
     view_epoch: AtomicU64,
-    issued: AtomicU64,
+    // Only an already issued single-password grant may survive focus loss.
+    issued: Mutex<Option<(u64, bool)>>,
+    background: Mutex<background::Background>,
     clipboard: Mutex<Option<PendingClear>>,
     file_operation: Mutex<()>,
+    system_dialog: Mutex<()>,
     camera_permit: Mutex<Option<(u64, Instant)>>,
     closing: AtomicBool,
 }
@@ -314,9 +323,11 @@ impl Bridge {
             }),
             epoch: AtomicU64::new(0),
             view_epoch: AtomicU64::new(1),
-            issued: AtomicU64::new(0),
+            issued: Mutex::new(None),
+            background: Mutex::default(),
             clipboard: Mutex::new(None),
             file_operation: Mutex::new(()),
+            system_dialog: Mutex::new(()),
             camera_permit: Mutex::new(None),
             closing: AtomicBool::new(false),
         }
@@ -338,16 +349,30 @@ impl Bridge {
             })
     }
 
-    fn revoke(&self) -> u64 {
+    fn revoke_locked(&self, policy: &mut background::Background) -> u64 {
+        policy.reset(None);
         self.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+    }
+
+    fn revoke(&self) -> u64 {
+        self.revoke_locked(&mut self.background.lock().unwrap())
     }
 
     // Never wait for a KDF, a file picker or a clipboard callback on the UI thread.
     fn lock_now(&self, app: &AppHandle) {
+        self.finish_lock(app, self.revoke());
+    }
+
+    fn finish_lock(&self, app: &AppHandle, epoch: u64) {
         use tauri::Emitter;
-        let epoch = self.revoke();
+        if epoch != self.current() {
+            return;
+        }
         device::cancel(app);
         if let Ok(mut session) = self.session.try_lock() {
+            if epoch != self.current() {
+                return;
+            }
             if let Ok(vault) = &mut session.vault {
                 vault.lock();
             }
@@ -374,7 +399,20 @@ impl Bridge {
     }
 
     fn conceal(&self) {
-        self.view_epoch.fetch_add(1, Ordering::SeqCst);
+        self.invalidate_view(false);
+    }
+
+    fn invalidate_view(&self, keep_password: bool) {
+        let mut issued = self.issued.lock().unwrap();
+        let old = self.view_epoch.fetch_add(1, Ordering::SeqCst);
+        // Cancel pending copies and authorizations even in the opt-out case.
+        // Only move forward the ticket of an existing single-password grant.
+        if keep_password && *issued == Some((old, true)) {
+            *issued = Some((old.wrapping_add(1), true));
+            return;
+        }
+        *issued = None;
+        drop(issued);
         if let Ok(mut session) = self.session.try_lock() {
             if let Ok(vault) = &mut session.vault {
                 vault.conceal();
@@ -382,14 +420,19 @@ impl Bridge {
         }
     }
     fn check_view(&self, ticket: u64) -> Result<()> {
-        if self.view_epoch.load(Ordering::SeqCst) != ticket {
+        if self.view_epoch.load(Ordering::SeqCst) != ticket
+            || self.background.lock().unwrap().away()
+        {
             return Err(Error::Expired);
         }
         Ok(())
     }
 
     fn check(&self, generation: u64) -> Result<()> {
-        if self.closing.load(Ordering::SeqCst) || generation != self.current() {
+        if self.closing.load(Ordering::SeqCst)
+            || self.background.lock().unwrap().expired()
+            || generation != self.current()
+        {
             return Err(Error::Locked);
         }
         Ok(())
@@ -415,6 +458,11 @@ impl Bridge {
             return Err(Error::Locked);
         }
         if transition && reply.is_ok() {
+            let mut policy = self.background.lock().unwrap();
+            if policy.expired() {
+                vault.lock();
+                return Err(Error::Locked);
+            }
             let next = generation.wrapping_add(1);
             if self
                 .epoch
@@ -424,9 +472,17 @@ impl Bridge {
                 vault.lock();
                 return Err(Error::Locked);
             }
+            policy.reset(vault.background_settings());
             session.generation = next;
         }
         reply
+    }
+
+    // Exempt only the actual native dialog from desktop focus-based locking.
+    // Scanning frames and processing files must not suppress the deadline.
+    fn dialog<T>(&self, show: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _guard = self.system_dialog.try_lock().map_err(|_| Error::FileBusy)?;
+        show()
     }
 
     // Only one picker and its buffers may be live at a time. This mutex
@@ -498,6 +554,7 @@ impl Bridge {
     }
 
     fn tick(&self, app: &AppHandle) {
+        self.lifecycle(app, background::Event::Tick);
         if let Ok(mut session) = self.session.try_lock() {
             if let Ok(vault) = &mut session.vault {
                 vault.status();
@@ -698,7 +755,7 @@ fn save_snapshot(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let path = pick_output(app, "snapshot")?;
+        let path = bridge.dialog(|| pick_output(app, "snapshot"))?;
         write_new(&path, bytes, || bridge.require_version(epoch, version))
     }
 }
@@ -732,6 +789,17 @@ fn dispatch(
             })?;
             bridge.clear_clipboard(app, true);
             return Ok(reply);
+        }
+        Request::SetBackground {
+            version,
+            master,
+            settings,
+        } => {
+            bridge.run(epoch, true, |v| {
+                v.set_background(&version, &master, settings, || bridge.check(epoch))
+            })?;
+            bridge.clear_clipboard(app, true);
+            return Ok(Reply::Done);
         }
         Request::ChangeMaster {
             version,
@@ -782,14 +850,15 @@ fn dispatch(
             let bytes = android::import_image(app, bridge, epoch)?;
             #[cfg(not(target_os = "android"))]
             let bytes = {
-                let path = app
-                    .dialog()
-                    .file()
-                    .add_filter("QR", &["png", "jpg", "jpeg"])
-                    .blocking_pick_file()
-                    .ok_or(Error::Cancelled)?
-                    .into_path()
-                    .map_err(|_| Error::Unsupported)?;
+                let path = bridge.dialog(|| {
+                    app.dialog()
+                        .file()
+                        .add_filter("QR", &["png", "jpg", "jpeg"])
+                        .blocking_pick_file()
+                        .ok_or(Error::Cancelled)?
+                        .into_path()
+                        .map_err(|_| Error::Unsupported)
+                })?;
                 bridge.require_open(epoch)?;
                 read_limited(&path, qr::MAX_IMAGE)?
             };
@@ -834,7 +903,7 @@ fn dispatch(
             let bytes = android::import_file(app, bridge, epoch, true)?;
             #[cfg(not(target_os = "android"))]
             let bytes = {
-                let path = pick_input(app, true)?;
+                let path = bridge.dialog(|| pick_input(app, true))?;
                 bridge.require_input(epoch, true)?;
                 read_input(&path)?
             };
@@ -855,7 +924,7 @@ fn dispatch(
             let bytes = android::import_file(app, bridge, epoch, false)?;
             #[cfg(not(target_os = "android"))]
             let bytes = {
-                let path = pick_input(app, false)?;
+                let path = bridge.dialog(|| pick_input(app, false))?;
                 bridge.require_open(epoch)?;
                 read_input(&path)?
             };
@@ -875,7 +944,7 @@ fn dispatch(
         } => {
             bridge.require_version(epoch, &version)?;
             #[cfg(not(target_os = "android"))]
-            let path = pick_output(app, &format)?;
+            let path = bridge.dialog(|| pick_output(app, &format))?;
             let bytes = bridge.run(epoch, false, |v| {
                 v.require_version(&version)?;
                 let bytes = v.export(&format, &master, password.as_deref(), Some(&ids))?;
@@ -977,18 +1046,24 @@ fn dispatch(
         Request::Reveal { id, field, master } => {
             bridge.check_view(ticket)?;
             let value = v.show(&id, &field, &master)?;
+            let mut issued = bridge.issued.lock().unwrap();
             if bridge.check_view(ticket).is_err() {
                 v.conceal();
                 return Err(Error::Expired);
             }
-            bridge.issued.store(ticket, Ordering::SeqCst);
+            *issued = Some((ticket, field == "password"));
             if v.status() != "open" {
                 return Err(Error::Locked);
             }
             Ok(Reply::Revealed(value))
         }
         Request::CopyVisible { id, field, token } => {
-            if bridge.issued.load(Ordering::SeqCst) != ticket {
+            if !bridge
+                .issued
+                .lock()
+                .unwrap()
+                .is_some_and(|(issued, _)| issued == ticket)
+            {
                 return Err(Error::Expired);
             }
             bridge.copy(
@@ -1021,6 +1096,7 @@ fn dispatch(
         | Request::UnlockDevice {}
         | Request::EnableDevice { .. }
         | Request::DisableDevice { .. }
+        | Request::SetBackground { .. }
         | Request::ChangeMaster { .. }
         | Request::ConfirmRestore { .. }
         | Request::ScanFrame { .. }
@@ -1121,8 +1197,26 @@ pub fn run() {
             let Some(bridge) = window.try_state::<Bridge>() else {
                 return;
             };
+            #[cfg(target_os = "android")]
             if matches!(event, WindowEvent::Focused(false)) {
-                bridge.conceal();
+                // A permission sheet can blur without leaving the activity.
+                bridge.blur();
+            }
+            #[cfg(not(target_os = "android"))]
+            match event {
+                WindowEvent::Focused(false) => {
+                    // File pickers and native authentication have their own
+                    // authorization checks and remain subject to idle expiry.
+                    if bridge.system_dialog.try_lock().is_err() {
+                        bridge.blur();
+                    } else {
+                        bridge.lifecycle(window.app_handle(), background::Event::Leave);
+                    }
+                }
+                WindowEvent::Focused(true) => {
+                    bridge.lifecycle(window.app_handle(), background::Event::Return);
+                }
+                _ => {}
             }
             let destroyed = matches!(event, WindowEvent::Destroyed);
             if destroyed {

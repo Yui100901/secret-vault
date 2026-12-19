@@ -111,7 +111,8 @@ function Verify({ challenge, id, cancel, verified }: {
   </Modal>
 }
 
-export function AccountDetails({ account, accounts, visit, favorite, onFavorite, onBack, edit, remove, exportOne, notify, disabled }: {
+export function AccountDetails({ hidePassword, account, accounts, visit, favorite, onFavorite, onBack, edit, remove, exportOne, notify, disabled }: {
+  hidePassword: boolean
   account: Account
   accounts: Account[]
   visit: (id:string) => void
@@ -126,7 +127,7 @@ export function AccountDetails({ account, accounts, visit, favorite, onFavorite,
 }) {
   const { t, locale } = useLanguage()
   const [challenge, setChallenge] = useState<Challenge | null>(null)
-  const { view, seconds, clear, generation, show } = useDisclosure()
+  const { view, seconds, clear, generation, show } = useDisclosure(hidePassword)
   const [focused, setFocused] = useState(true)
   const { busy, error, run } = useAction()
   const all = view?.field === 'all'

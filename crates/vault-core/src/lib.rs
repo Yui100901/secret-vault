@@ -134,6 +134,7 @@ pub struct State {
     pub version: String,
     pub entries: Vec<Account>,
     pub layout: Layout,
+    pub background: BackgroundSettings,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,5 +152,6 @@ pub struct ImportResult {
 mod records;
 mod vault;
 pub use vault::{
-    ImportOutcome, ImportPreview, RestoreReview, RollbackCopy, TotpReview, Vault, ViewGrant,
+    BackgroundSettings, ImportOutcome, ImportPreview, RestoreReview, RollbackCopy, TotpReview,
+    Vault, ViewGrant,
 };

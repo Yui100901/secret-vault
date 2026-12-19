@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { api, errorCode, VaultError, type ErrorCode, type Account, type Mode, type State, type View } from './api'
 import { LanguageSwitch, useLanguage, type Messages } from './i18n'
+import { useVaultLifecycle } from './useVaultLifecycle'
 import { AccountDetails } from './AccountDetails'
 import { EditAccount, RemoveAccount, Transfer } from './VaultDialogs'
 import { accountHint, accountName, Brand, clearSensitiveInputs, matchesAccount, MasterInput, Notice, takeValue, useAction } from './ui'
@@ -17,7 +18,6 @@ import './styles.css'
 import './security.css'
 
 type Panel = 'new' | 'edit' | 'remove' | 'import' | 'export' | 'exportOne' | 'security' | 'snapshots' | 'quick' | 'guide'
-const IDLE_MS = 5 * 60 * 1000
 
 type Enrollment = { enabled: boolean; importing: boolean }
 
@@ -223,56 +223,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     }
   }, [])
 
-  useEffect(() => {
-    let live = true
-    let last = Date.now()
-    let lastMonotonic = performance.now()
-    let lastTouch = lastMonotonic
-    const idle = () => Date.now() - last >= IDLE_MS || performance.now() - lastMonotonic >= IDLE_MS
-    function activity(event: Event) {
-      if (!event.isTrusted || document.hidden || picking.current) return
-      if (idle()) { lock(); return }
-      last = Date.now()
-      lastMonotonic = performance.now()
-      // Coalesce bursts within one expiry tick, never send timer-driven touches.
-      if (lastMonotonic - lastTouch >= 1000) {
-        lastTouch = lastMonotonic
-        void api.touch().catch(() => { if (live) lock() })
-      }
-    }
-    function clearDrafts() {
-      // A visible Android fill sheet keeps the draft attached. A hidden
-      // document still takes the ordinary lock path below.
-      if (pickingQr.current || (!document.hidden && document.querySelector('form[data-new-login][data-filling]'))) return
-      clearSensitiveInputs()
-    }
-    function visibility() {
-      if (document.hidden) {
-        clearDrafts()
-        setObscured(true)
-        if (!picking.current) lock()
-      } else {
-        if (idle()) lock()
-        if (!pickingQr.current) setObscured(false)
-      }
-    }
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
-    for (const event of events) window.addEventListener(event, activity, { capture: true, passive: true })
-    document.addEventListener('visibilitychange', visibility)
-    window.addEventListener('vault-locked', lock)
-    window.addEventListener('blur', clearDrafts)
-    const timer = window.setInterval(() => {
-      if (idle()) lock()
-    }, 1000)
-    return () => {
-      live = false
-      window.clearInterval(timer)
-      for (const event of events) window.removeEventListener(event, activity, true)
-      document.removeEventListener('visibilitychange', visibility)
-      window.removeEventListener('vault-locked', lock)
-      window.removeEventListener('blur', clearDrafts)
-    }
-  }, [lock])
+  // Saving either setting ends the session. Never replace the active policy
+  // with the result of a delayed account operation.
+  const background = initial.background ?? { hidePassword: true, lockSeconds: 30 }
+  useVaultLifecycle(lock, background.lockSeconds, picking, pickingQr, setObscured)
 
   useEffect(() => {
     function back(event: Event) {
@@ -340,6 +294,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
   }
   const close = () => setPanel(undefined)
   const dialogs = { cancel: close, commit, version:state.version }
+  function systemDialog(open: boolean) {
+    picking.current = open
+    if (!open && document.hidden) lock()
+  }
   function coverQr(open: boolean) {
     if (open) {
       document.querySelectorAll<HTMLInputElement>('dialog [name=master], dialog [name=previewMaster]')
@@ -462,7 +420,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
         </footer>
       </section>
       {showDetails && <section key={account?.id} className="detail-pane" aria-label={t.details}>
-        {account ? !panel && <AccountDetails account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
+        {account ? !panel && <AccountDetails hidePassword={background.hidePassword} account={account} accounts={state.entries} visit={visit} key={account.id + ':' + account.updatedAt}
           favorite={favoriteIds.has(account.id)} onFavorite={() => toggle(account)} onBack={() => setDetails(false)}
           edit={() => setPanel('edit')} remove={() => setPanel('remove')} exportOne={() => setPanel('exportOne')}
           notify={notify} disabled={busy} /> :
@@ -476,12 +434,9 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     </main>
     {message?.locale === locale && <div className="toast" role="status"><CheckCircle2 size={16}/>{message.text}</div>}
     {panel === 'snapshots' && <Snapshots version={state.version} cancel={close} lock={lock}
-      saved={text => { close(); notify(text) }} picking={value => {
-        picking.current = value
-        if (!value && document.hidden) lock()
-      }} />}
+      saved={text => { close(); notify(text) }} picking={systemDialog} />}
     {panel === 'guide' && <UserGuide close={close} />}
-    {panel === 'security' && <SecuritySettings version={state.version} cancel={close} lock={lock} />}
+    {panel === 'security' && <SecuritySettings systemDialog={systemDialog} background={background} version={state.version} cancel={close} lock={lock} />}
     {panel === 'quick' && <QuickTotp {...dialogs} picking={coverQr} />}
     {(panel === 'new' || panel === 'edit') && <EditAccount {...dialogs}
       key={panel === 'edit' ? account?.id : 'new'} accounts={state.entries} account={panel === 'edit' ? account : undefined}
@@ -489,10 +444,7 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
     {panel === 'remove' && account && <RemoveAccount {...dialogs} accounts={state.entries} account={account} />}
     {(panel === 'import' || panel === 'export' || panel === 'exportOne') && <Transfer {...dialogs} accounts={state.entries}
       exporting={panel !== 'import'} account={panel === 'exportOne' ? account : undefined}
-      done={text => { close(); notify(text) }} picking={value => {
-        picking.current = value
-        if (!value && document.hidden) lock()
-      }} />}
+      done={text => { close(); notify(text) }} picking={systemDialog} />}
   </div>
 }
 
