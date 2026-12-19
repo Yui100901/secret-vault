@@ -4,7 +4,7 @@
 
 ## 安装与启动
 
-**1.0 计划提供 Linux 试用包。** 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
+**[1.0.0](https://github.com/Yui100901/secret-vault/releases/tag/v1.0.0) 的 Linux 包仅供试用。** 尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
 
 1. 在 [Releases](https://github.com/Yui100901/secret-vault/releases) 下载 `Secret-Vault-<版本>-linux-amd64.deb` 和同版 `SHA256SUMS`。开发测试也可从 [Linux installer](https://github.com/Yui100901/secret-vault/actions/workflows/linux.yml) 下载对应提交的成功构建并解压，使用随附的 `.deb.sha256`。
 2. 在只放本次安装文件的目录执行 `sha256sum ./*.deb`，逐位核对清单中同名文件的摘要。若来源不明或校验失败，请停止安装。核对后再安装。

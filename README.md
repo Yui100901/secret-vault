@@ -6,13 +6,13 @@ Secret Vault is an offline password manager for accounts, passwords, keys and on
 
 By default, switching apps hides revealed values immediately and locks the vault after 30 seconds. Adjust these settings separately under [Background protection](docs/user-guide.en.md#background-protection).
 
-[Downloads](https://github.com/Yui100901/secret-vault/releases) · [User guide](docs/user-guide.en.md) · [Security](SECURITY.en.md) · [Development](#development-and-checks)
+[Download the latest release](https://github.com/Yui100901/secret-vault/releases/latest) · [User guide](docs/user-guide.en.md) · [Security](SECURITY.en.md) · [Development](#development-and-checks)
 
 ## Download and install
 
-**Once 1.0 is available, use the latest stable release on Windows and Android. We recommend moving off 0.x.** If you already have a vault, [back it up and verify the copy](docs/user-guide.en.md#import-and-migration) before upgrading, switching packages or uninstalling.
+**[Secret Vault 1.0.0](https://github.com/Yui100901/secret-vault/releases/tag/v1.0.0) officially supports Windows x64 and Android ARM64.** We recommend upgrading from 0.x to the latest stable release. If you already have a vault, [back it up and verify the copy](docs/user-guide.en.md#import-and-migration) before upgrading, switching packages or uninstalling.
 
-Choose a file for your operating system and processor. Download `SHA256SUMS` from the same release. The table describes the [1.0 plan](docs/release-1.0.md). Check the release page for the files actually available.
+Choose one package for your operating system and processor. Download `SHA256SUMS` from the same release. See the [1.0.0 file list and signing details](docs/release-1.0.md).
 
 | Platform | Choose one file ending in | Distribution |
 | --- | --- | --- |
@@ -92,6 +92,6 @@ UI tests simulate native calls and use Chrome or the Chromium executable specifi
 | Linux | `pnpm run build:linux` | WebKitGTK 4.1 and system dependencies, DEB |
 | macOS | `pnpm run build:macos` | Apple Silicon, DMG and APP.ZIP |
 
-[Snapshot and recovery details](docs/snapshots.en.md) · [Release plan in English and Chinese](docs/release-1.0.md)
+[Snapshot and recovery details](docs/snapshots.en.md) · [1.0.0 release notes in English and Chinese](docs/release-1.0.md)
 
 Maintainer notes in Chinese cover [candidate checks](docs/candidate.md), [Windows distribution and Android signing](docs/signing-windows-android.md) and [rollback practice](docs/rollback-drill.md).

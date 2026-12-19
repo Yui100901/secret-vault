@@ -114,7 +114,7 @@ Scanning happens locally and stops on completion or cancellation. A PNG or JPEG 
 
 **Use `.pvault` to move or merge accounts and `.svault` to restore an entire vault.** The source and destination vaults can have different master passwords.
 
-**Moving from 0.x.** Once 1.0 is available, choose the latest stable release on Windows and Android. Before switching packages, export all accounts to a `.pvault` outside the app. Test it in an empty vault on another device. Check accounts, links and one-time codes. If the upgraded app already opens your existing vault correctly, skip reimporting it.
+**Moving from 0.x.** On Windows and Android, upgrade to the latest stable release. Before switching packages, export all accounts to a `.pvault` outside the app. Test it in an empty vault on another device. Check accounts, links and one-time codes. If the upgraded app already opens your existing vault correctly, skip reimporting it.
 
 | File | When to use it | What to expect |
 | --- | --- | --- |

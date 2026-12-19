@@ -10,7 +10,7 @@
 
 ### 固定签名版
 
-1. 在 [Releases](https://github.com/Yui100901/secret-vault/releases) 选择提供固定签名 APK 的版本，下载 `Secret-Vault-<版本>-android-arm64-v8a.apk` 与同版 `SHA256SUMS`。1.0 计划采用此方式。不要把带 `-test` 的包当作升级包。
+1. 从[最新正式版](https://github.com/Yui100901/secret-vault/releases/latest)下载固定签名的 `Secret-Vault-<版本>-android-arm64-v8a.apk` 和同版 `SHA256SUMS`。[1.0.0 签名信息](release-1.0.md)列出了证书指纹和构建号。不要把带 `-test` 的包当作升级包。
 2. 按 [SHA-256 核对步骤](../README.zh-CN.md#下载与安装)检查 APK。有 Android Build Tools 时可运行 `apksigner verify --verbose --print-certs 文件名.apk`，与可信来源的发布证书 SHA-256 指纹核对。文件摘要和证书指纹是两个不同的值。
 3. 升级前将加密备份保存在应用外并验证可恢复。用系统安装器打开 APK，核对应用和来源。包名、证书一致且新版构建号递增时才按覆盖升级流程操作。升级后用原主密码解锁，核对账号、动态码和排序。
 4. 若安装器提示冲突，先保留旧应用。**卸载或清除数据会删除本机密码本。** 从旧包导出 `.pvault`，在另一台可信设备导入并确认资料完整，之后才能考虑更换签名并迁回。详见[换机步骤](user-guide.md#导入与迁移)。

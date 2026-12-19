@@ -6,18 +6,18 @@
 
 切换应用时默认立即隐藏明文，30 秒后锁定密码本。可在[后台保护](docs/user-guide.md#后台保护)中分别调整这两项。
 
-[下载安装包](https://github.com/Yui100901/secret-vault/releases) · [用户使用手册](docs/user-guide.md) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
+[下载最新正式版](https://github.com/Yui100901/secret-vault/releases/latest) · [用户使用手册](docs/user-guide.md) · [安全说明](SECURITY.md) · [开发与验证](#开发与验证)
 
 ## 下载与安装
 
-**1.0 发布后，Windows 和 Android 用户请优先使用最新正式版。不建议继续使用 0.x 版本。** 已有数据的用户请先按[迁移说明](docs/user-guide.md#导入与迁移)备份并验证能恢复。
+**[Secret Vault 1.0.0](https://github.com/Yui100901/secret-vault/releases/tag/v1.0.0) 正式支持 Windows x64 和 Android ARM64。** 建议 0.x 用户升级到最新正式版。已有数据的用户请先按[迁移说明](docs/user-guide.md#导入与迁移)备份并验证能恢复。
 
-在 Releases 选择与系统和处理器匹配的文件，同时下载同版的 `SHA256SUMS`。实际附件以对应版本的发布页为准。[1.0 分发计划](docs/release-1.0.md)如下。
+按系统和处理器选择一个安装文件，同时下载同一版本的 `SHA256SUMS`。详见 [1.0.0 文件清单和签名说明](docs/release-1.0.md)。
 
 | 平台及目标环境 | 选择一个文件 | 签名与支持范围 |
 | --- | --- | --- |
-| [Windows 10 22H2 / 11 x64](#windows-安装) | `-windows-x64-setup.exe` 或 `-windows-x64-portable.zip` | 两种均未签名，重点验收 |
-| [Android 10 及以上，ARM64](docs/android.md) | `-android-arm64-v8a.apk` | 固定发布证书，重点验收 |
+| [Windows 10 22H2 / 11 x64](#windows-安装) | `-windows-x64-setup.exe` 或 `-windows-x64-portable.zip` | 两种均未签名，正式支持 |
+| [Android 10 及以上，ARM64](docs/android.md) | `-android-arm64-v8a.apk` | 固定发布证书，正式支持 |
 | [Ubuntu 24.04，amd64](docs/linux.md) | `-linux-amd64.deb` | 未签名，试用 |
 | [macOS 12 及以上，Apple Silicon](docs/macos.md) | `-macos-arm64.dmg` 或 `-macos-arm64.app.zip` | 临时签名，未经公证，试用 |
 

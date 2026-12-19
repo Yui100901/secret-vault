@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-**1.0 计划提供 macOS 试用包。** 可以试用，尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
+**[1.0.0](https://github.com/Yui100901/secret-vault/releases/tag/v1.0.0) 的 macOS 包仅供试用。** 尚未经过大量测试，可能存在安装、兼容或运行问题。请先用虚构账号验证并保留可恢复的备份。
 
 1. 从 [Releases](https://github.com/Yui100901/secret-vault/releases) 下载 `Secret-Vault-<版本>-macos-arm64.dmg` 或 `Secret-Vault-<版本>-macos-arm64.app.zip`，以及同版 `SHA256SUMS`。
 2. 在下载目录打开「终端」，运行 `shasum -a 256 Secret-Vault-*-macos-arm64.*`，对照同名文件核对摘要。来源不明或摘要不符时停止安装。
