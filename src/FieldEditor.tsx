@@ -1,4 +1,5 @@
 import { useState, type ClipboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { Plus } from 'lucide-react'
 import { useLanguage } from './i18n'
 import { VaultError, type Account, type Draft } from './api'
@@ -14,6 +15,7 @@ function remember(e: ClipboardEvent<HTMLTextAreaElement>) {
 }
 export function exactValue(form: HTMLFormElement, name:string) {
   const input=form.elements.namedItem(name)
+  if (input instanceof HTMLInputElement && input.type==='password' && !input.disabled) return input.value
   // A disabled replacement is an explicit removal, even if the user typed
   // something before choosing Remove. Keep the draft in the DOM for Undo.
   if (!(input instanceof HTMLTextAreaElement) || input.disabled) return ''
@@ -22,7 +24,26 @@ export function exactValue(form: HTMLFormElement, name:string) {
   return input.value.replace(/\n/g,()=>original?.[i++] ?? '\n')
 }
 
-export function SecretInput({name,placeholder,disabled}:{name:string;placeholder?:string;disabled?:boolean}) {
+export function SecretInput({name,placeholder,disabled,login}:{name:string;placeholder?:string;disabled?:boolean;login?:boolean}) {
+  const [multiline,setMultiline]=useState(false)
+  // System password providers need an actual password input. HTML strips
+  // line breaks from it, so switch back before a multiline paste.
+  if (login && !multiline) return <input type="password" name={name} placeholder={placeholder}
+    autoComplete="current-password" data-login="" data-sensitive="" disabled={disabled}
+    onPaste={e=>{
+      const raw=e.clipboardData.getData('text/plain')
+      if (!/[\r\n]/.test(raw)) return
+      e.preventDefault()
+      const {form,value,selectionStart,selectionEnd}=e.currentTarget
+      const text=value.slice(0,selectionStart??0)+raw+value.slice(selectionEnd??value.length)
+      flushSync(()=>setMultiline(true))
+      const box=form?.elements.namedItem(name)
+      if (box instanceof HTMLTextAreaElement) {
+        box.value=text
+        endings.set(box,text.match(/\r\n|\r|\n/g)??[])
+        box.focus()
+      }
+    }}/>
   return <textarea rows={1} className="masked-input" autoComplete="off" data-sensitive=""
     name={name} disabled={disabled} placeholder={placeholder} onPaste={remember}
     onInput={e=>{if((e.nativeEvent as InputEvent).inputType!=='insertFromPaste') endings.delete(e.currentTarget)}} />

@@ -241,9 +241,10 @@ function Vault({ initial, lock, importing }: { initial: State; lock: () => void;
       }
     }
     function clearDrafts() {
-      // Only the native QR picker may cover an in-progress account editor.
-      // Hide the editor and preserve its unsaved fields until the picker returns.
-      if (!pickingQr.current) clearSensitiveInputs()
+      // A visible Android fill sheet keeps the draft attached. A hidden
+      // document still takes the ordinary lock path below.
+      if (pickingQr.current || (!document.hidden && document.querySelector('form[data-new-login][data-filling]'))) return
+      clearSensitiveInputs()
     }
     function visibility() {
       if (document.hidden) {

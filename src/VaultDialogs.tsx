@@ -9,6 +9,7 @@ import { accountName, MasterInput, Modal, Notice, takeValue, useAction } from '.
 import { LoginEditor, identity } from './LoginLinks'
 import { useTotpEditor } from './TotpEditor'
 import { useDisclosure } from './useDisclosure'
+import { bindAndroidFill, type FillNotice } from './androidAutofill'
 
 type BaseProps = {
   version: string
@@ -118,13 +119,20 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
     setConfirm(false)
   }
   const edit = !!account
+  const androidNew = !edit && /Android/i.test(navigator.userAgent)
+  const editor = useRef<HTMLFormElement>(null)
+  const [fillNotice, setFillNotice] = useState<FillNotice>()
+  useEffect(() => {
+    if (androidNew && editor.current) return bindAndroidFill(editor.current, accounts, setFillNotice)
+  }, [androidNew, accounts])
   const changes = (draft: Draft) => !!account && !!(
     draft.clear.length || draft.removeKeys.length || draft.removeBackups.length || (account.hasPassword && draft.password) || (account.hasTotp && (draft.totp || totp.token)) ||
     (account.hasSensitiveNote && draft.sensitiveNote) || (account.backupCount && draft.backupCodes.length) ||
     (account.keyLabels.length && draft.keys.length)
   )
   return <Modal title={edit ? t.editAccount : t.addAccount} large onClose={cancel} busy={busy || totp.scanning}>
-    <form className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+    <form ref={editor} data-new-login={androidNew ? '' : undefined}
+      className="stack dialog-body" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
       onInput={e => {
         if (!(e.target instanceof HTMLInputElement && e.target.name === 'master')) discardConfirmation(e.currentTarget)
       }}
@@ -162,11 +170,14 @@ export function EditAccount({ version, account, accounts, cancel, commit, pickin
           commit(state, edit ? t.accountUpdated : t.accountAdded, account?.id)
         })
       }}>
-      <label>{t.accountName}<input name="name" data-initial="" placeholder={t.nameHint} defaultValue={account?.name} /></label>
+      {androidNew && (fillNotice ? <p role="alert" className="warning">{t[fillNotice]}</p> : <small>{t.fillHint}</small>)}
+      <label>{t.accountName}<input name="name" data-initial="" data-login={androidNew ? '' : undefined}
+        placeholder={t.nameHint} defaultValue={account?.name} /></label>
       <div className="form-pair">
-        <label>{t.username}<input name="username" defaultValue={account?.username} /></label>
+        <label>{t.username}<input name="username" data-login={androidNew ? '' : undefined}
+          autoComplete={androidNew ? 'username' : undefined} defaultValue={account?.username} /></label>
         <div><label>{account?.hasPassword ? t.replacePassword : t.password}
-          <SecretInput name="password" disabled={clear.includes('password')} placeholder={account?.hasPassword ? t.keepPassword : t.enterPassword} /></label>
+          <SecretInput name="password" login={androidNew} disabled={clear.includes('password')} placeholder={account?.hasPassword ? t.keepPassword : t.enterPassword} /></label>
           {account?.hasPassword && clearButton('password',t.password)}</div>
       </div>
       <div className="form-pair">

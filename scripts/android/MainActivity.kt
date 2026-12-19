@@ -19,6 +19,7 @@ class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
     internal val device = VaultDevice(this, ::nativeDeviceResult)
     private var vaultView: WebView? = null
+    private var autofill: VaultAutofill? = null
     private var pausedForSystemDialog = false
     private external fun nativeLock()
     private external fun nativeFocused()
@@ -46,6 +47,7 @@ class MainActivity : TauriActivity() {
 
     internal fun lockVault() {
         nativeLock()
+        autofill?.cancel()
         documents.cancel()
         device.cancel()
     }
@@ -85,24 +87,32 @@ class MainActivity : TauriActivity() {
         }
         if (Build.VERSION.SDK_INT >= 29) {
             webView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            autofill = VaultAutofill(this, webView, ::lockVault)
         }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        autofill?.watch()
     }
 
     override fun onPause() {
         // Android's permission and biometric sheets may temporarily pause the
         // activity. Actual backgrounding still locks it and disposes all work.
         pausedForSystemDialog = device.showingSystemDialog
-        if ((!documents.choosing && !pausedForSystemDialog) || screenLocked()) lockVault()
+        if (screenLocked() || (!documents.choosing && !pausedForSystemDialog &&
+                (device.busy || autofill?.pause() != true))) lockVault()
         super.onPause()
     }
 
     override fun onStop() {
-        if (pausedForSystemDialog || device.busy) lockVault()
+        if (pausedForSystemDialog || device.busy || autofill?.choosing == true) lockVault()
         super.onStop()
     }
 
     override fun onPostResume() {
         super.onPostResume()
+        autofill?.watch()
         window.decorView.post { device.resumed() }
     }
 
@@ -115,9 +125,12 @@ class MainActivity : TauriActivity() {
         super.onResume()
         pausedForSystemDialog = false
         if (screenLocked()) lockVault()
+        autofill?.resume()
     }
 
     override fun onDestroy() {
+        autofill?.destroy()
+        autofill = null
         vaultView = null
         unregisterReceiver(screenOff)
         lockVault()
