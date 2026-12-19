@@ -51,6 +51,11 @@ export async function testAndroidFill(page) {
     await fill('password', ' demo ')
   }
   const paused = () => page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  const visibility = hidden => page.evaluate(hidden => {
+    if (hidden) Object.defineProperty(document, 'hidden', {configurable:true, value:true})
+    else delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
   const tick = () => page.waitForTimeout(230)
   // A pre-existing manager suggestion without a matching native round trip
   // must never submit a manually opened editor.
@@ -86,11 +91,42 @@ export async function testAndroidFill(page) {
   assert.equal(await count(), 1)
   console.log('PASS Android picker adds once in either callback order, preserving the name, note and password spaces')
 
+  // Wry pauses the WebView even while a translucent picker only pauses
+  // the Activity. Neither a visible page nor the native return alone
+  // authorizes a write. Test both orders, including fill while hidden.
+  for (const returnFirst of [false, true]) {
+    await open()
+    await field('name').fill('Title before pause')
+    await field('note').fill('Note before pause')
+    assert.equal(await begin(4), true)
+    await visibility(true)
+    await paused()
+    assert.equal(await form.count(), 1)
+    await pair()
+    await resume(3)
+    if (returnFirst) await resume(4)
+    else await visibility(false)
+    await tick()
+    assert.equal(await count(), 0)
+    if (returnFirst) await visibility(false)
+    else await resume(4)
+    await form.waitFor({state:'detached'})
+    assert.equal(await count(), 1)
+    const draft = await page.evaluate(() => window.vaultTest.writes[0].draft)
+    assert.equal(draft.name, 'Title before pause')
+    assert.equal(draft.note, 'Note before pause')
+    assert.equal(draft.username, 'test@example.invalid')
+    assert.equal(draft.password, ' demo ')
+  }
+  console.log('PASS Android WebView pause waits for both visibility and the matching picker return')
+
   await open()
   await field('name').fill('Saved draft')
   await field('password').fill('draft-only')
   assert.equal(await begin(), true)
+  await visibility(true)
   await paused()
+  await visibility(false)
   await resume()
   assert.equal(await field('password').inputValue(), 'draft-only')
   await field('username').fill('typed')
@@ -167,21 +203,22 @@ export async function testAndroidFill(page) {
   assert.equal(await count(), 0)
   await open()
   assert.equal(await begin(), true)
+  await visibility(true)
   await pair()
   await page.evaluate(() => window.vaultTest.handlers['vault-locked']())
   await button('解锁').waitFor()
+  await visibility(false)
   await resume()
   await tick()
   assert.equal(await count(), 0)
   await open()
   assert.equal(await begin(), true)
   await pair()
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'hidden', {value:true})
-    document.dispatchEvent(new Event('visibilitychange'))
-  })
   await resume()
-  await button('解锁').waitFor()
+  // A second hide after the sheet has returned is an ordinary departure.
+  await visibility(true)
+  await visibility(false)
+  await tick()
   assert.equal(await count(), 0)
   console.log('PASS unrelated fields, synthetic events, native lock and backgrounding discard late fills')
 

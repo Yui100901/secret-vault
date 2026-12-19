@@ -42,12 +42,10 @@ export function useVaultLifecycle(
       }
     }
     function leave() {
-      // A matched Android fill sheet may blur without hiding the page.
-      // Leaving that sheet for another app invalidates its pending result.
-      if (document.querySelector('form[data-new-login][data-filling]')) {
-        if (document.hidden) lock()
-        return
-      }
+      // Wry pauses (and hides) the WebView even for a translucent Android
+      // picker. Only that acknowledged request is covered by the native
+      // mask and its stop, screen-off and 90-second lock handlers.
+      if (document.querySelector('dialog[open] form[data-new-login][data-filling]')) return
       // The WebView can blur just before the native picker notification.
       // A masked draft is needed to detect conflicts, even in that order.
       if (!document.hidden && document.activeElement?.matches('form[data-new-login] input[data-login]')) return

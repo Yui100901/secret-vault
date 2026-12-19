@@ -72,7 +72,10 @@ export function bindAndroidFill(form: HTMLFormElement, accounts: Account[],
     form.requestSubmit()
   }
   function schedule() {
-    if (!choice?.returned) return
+    // WebView.onResume and the host's return event can reach the page
+    // in either order. Start the fill window only once both have arrived.
+    if (!choice?.returned || document.hidden) return
+    delete form.dataset.filling
     const fields = choice.fields
     window.clearTimeout(timer)
     timer = window.setTimeout(finish,
@@ -81,7 +84,6 @@ export function bindAndroidFill(form: HTMLFormElement, accounts: Account[],
   function returned(event: Event) {
     if (!choice || choice.returned || (event as CustomEvent).detail !== choice.ticket) return
     choice.returned = true
-    delete form.dataset.filling
     schedule()
   }
   function filled(event: Event) {
@@ -94,7 +96,10 @@ export function bindAndroidFill(form: HTMLFormElement, accounts: Account[],
     choice.fields.add(field)
     schedule()
   }
-  function visibility() { if (document.hidden) reset() }
+  function visibility() {
+    if (form.dataset.filling !== undefined) schedule()
+    else if (document.hidden) reset() // a new departure cancels any late input
+  }
   document.addEventListener('vault-fill-start', begin)
   document.addEventListener('vault-fill-return', returned)
   document.addEventListener('visibilitychange', visibility)
