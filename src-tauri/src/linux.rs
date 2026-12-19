@@ -1,5 +1,5 @@
-//! System events on both X11 and Wayland. Focus changes stay on the separate
-//! conceal-only path. No D-Bus notification can grant access to the vault.
+//! System events on both X11 and Wayland. Focus changes use the separate
+//! background timer. No D-Bus notification can grant access to the vault.
 use super::Bridge;
 use gio::{
     glib::{variant::ObjectPath, Variant},

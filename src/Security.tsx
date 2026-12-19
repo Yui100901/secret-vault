@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Fingerprint, KeyRound } from 'lucide-react'
-import { api, type DeviceStatus } from './api'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ChevronRight, Fingerprint, KeyRound, ShieldCheck } from 'lucide-react'
+import { api, type BackgroundSettings, type DeviceStatus } from './api'
 import { useLanguage, type Messages } from './i18n'
 import { MasterInput, Modal, Notice, takeValue, useAction } from './ui'
 import { ChangeMaster } from './VaultDialogs'
@@ -86,19 +86,72 @@ export function UnlockDevice({ device, refresh, busy, unlock }: DeviceProps & { 
   </div>
 }
 
-type SettingsProps = { version: string; cancel: () => void; lock: () => void }
+type SettingsProps = { version: string; background: BackgroundSettings; cancel: () => void; lock: () => void }
 
-export function SecuritySettings({ version, cancel, lock }: SettingsProps) {
+function BackgroundProtection({ version, background, cancel, lock }: SettingsProps) {
+  const { t } = useLanguage()
+  const [hidePassword, setHidePassword] = useState(background.hidePassword)
+  const [lockSeconds, setLockSeconds] = useState(background.lockSeconds)
+  const { busy, error, run } = useAction()
+  const hideHelp = useId()
+  const lockHelp = useId()
+  const changed = hidePassword !== background.hidePassword || lockSeconds !== background.lockSeconds
+
+  return <Modal title={t.backgroundProtection} onClose={cancel} busy={busy}>
+    <form className="dialog-body stack security-settings" autoComplete="off" onSubmit={e => {
+      e.preventDefault()
+      if (!changed || busy) return
+      const master = takeValue(e.currentTarget, 'master')
+      void run(async () => {
+        await api.setBackground(version, master, { hidePassword, lockSeconds })
+        lock()
+      })
+    }}>
+      <div className="setup-device">
+        <label className="check-line">
+          <input type="checkbox" data-initial="" checked={hidePassword} aria-describedby={hideHelp}
+            disabled={busy} onChange={e => setHidePassword(e.currentTarget.checked)} />
+          {t.hidePasswordOnLeave}
+        </label>
+        <small id={hideHelp}>{t.hidePasswordHelp}</small>
+      </div>
+      <div className="stack">
+        <label>{t.lockInBackground}
+          <select value={lockSeconds} aria-describedby={lockHelp} disabled={busy}
+            onChange={e => setLockSeconds(Number(e.currentTarget.value))}>
+            {[0, 15, 30, 60, 120, 300].map(seconds =>
+              <option key={seconds} value={seconds}>{t.backgroundDelay(seconds)}</option>)}
+          </select>
+        </label>
+        <small id={lockHelp}>{t.backgroundLockHelp}</small>
+      </div>
+      <MasterInput label={t.currentMaster} />
+      <Notice code={error} />
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={cancel}>{t.cancel}</button>
+        <button className="primary" disabled={busy || !changed}>{busy ? t.working : t.saveAndLock}</button>
+      </div>
+    </form>
+  </Modal>
+}
+
+export function SecuritySettings({ version, background, cancel, lock, systemDialog }: SettingsProps & {
+  systemDialog: (open: boolean) => void
+}) {
   const { t } = useLanguage()
   const { device, refresh } = useDeviceStatus()
   const [review] = useState(version)
-  const [action, setAction] = useState<'master' | 'enable' | 'disable'>()
+  const [action, setAction] = useState<'master' | 'background' | 'enable' | 'disable'>()
+  const summary = useId()
   const { busy, error, run } = useAction()
   const name = device ? deviceName(t, device) : t.deviceUnlock
   const enable = t.enableDevice(name)
   const disable = t.disableDevice(name)
 
   if (action === 'master') return <ChangeMaster version={review} cancel={cancel} lock={lock} />
+  if (action === 'background') {
+    return <BackgroundProtection version={review} background={background} cancel={cancel} lock={lock} />
+  }
   if (action) {
     const enabling = action === 'enable'
     const notice = error === 'UNSUPPORTED' ? 'DEVICE_UNAVAILABLE'
@@ -108,8 +161,10 @@ export function SecuritySettings({ version, cancel, lock }: SettingsProps) {
         e.preventDefault()
         const master = takeValue(e.currentTarget, 'master')
         void run(async () => {
-          if (enabling) await api.enableDevice(review, master)
-          else await api.disableDevice(review, master)
+          if (enabling) {
+            systemDialog(true)
+            try { await api.enableDevice(review, master) } finally { systemDialog(false) }
+          } else await api.disableDevice(review, master)
           lock()
         })
       }}>
@@ -128,6 +183,16 @@ export function SecuritySettings({ version, cancel, lock }: SettingsProps) {
       <button className="security-method" aria-label={t.changeMaster} onClick={() => setAction('master')}>
         <KeyRound size={20} />
         <span><strong>{t.master}</strong><small>{t.changeMaster}</small></span>
+        <ChevronRight size={17} />
+      </button>
+      <button className="security-method" aria-label={t.backgroundProtection} aria-describedby={summary}
+        onClick={() => setAction('background')}>
+        <ShieldCheck size={20} />
+        <span>
+          <strong>{t.backgroundProtection}</strong>
+          <small id={summary}>{t.backgroundSummary(background.hidePassword,
+            background.lockSeconds ? t.backgroundDelay(background.lockSeconds) : null)}</small>
+        </span>
         <ChevronRight size={17} />
       </button>
       <section className="stack">

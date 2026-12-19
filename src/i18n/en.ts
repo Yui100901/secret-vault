@@ -68,6 +68,16 @@ export const en: Messages = {
   changeMaster: 'Change master password',
   settings: 'Settings',
   securitySettings: 'Security and unlock',
+  backgroundProtection: 'Background protection',
+  backgroundSummary: (hide, delay) => delay
+    ? (hide ? 'Hide passwords immediately' : 'Keep password timer') + ' · Lock after ' + delay : 'Lock and hide passwords immediately',
+  hidePasswordOnLeave: 'Hide passwords immediately in the background',
+  hidePasswordHelp: 'If off, an individually revealed password stays visible for the original 15 seconds, even in an unfocused desktop window. Other secrets and Show all still hide immediately.',
+  lockInBackground: 'Lock vault in the background',
+  backgroundDelay: seconds => seconds === 0 ? 'Immediately' : seconds < 60 ? seconds + ' seconds'
+    : seconds === 60 ? '1 minute' : seconds / 60 + ' minutes',
+  backgroundLockHelp: 'On this device, the timer starts when you leave the app or the desktop window loses focus. Locking the vault hides all passwords.',
+  saveAndLock: 'Save and lock',
   systemBiometric: 'System biometrics',
   androidRetryHelp: 'Android controls retries and wait times. Your master password cannot reset the system counter.',
   deviceUnlock: 'Device unlock',

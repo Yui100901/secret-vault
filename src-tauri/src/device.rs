@@ -111,12 +111,12 @@ pub(super) fn enable(
     })?;
     let (id, secret) = Vault::device_material()?;
     bridge.check(epoch)?;
-    let sealed = provider.seal(&id, &secret)?;
+    let sealed = bridge.dialog(|| provider.seal(&id, &secret))?;
     let mut committed = false;
     let reply = (|| {
         // Require a real round trip before making this device an unlock method.
         bridge.require_version(epoch, version)?;
-        let opened = provider.open(&id, &sealed)?;
+        let opened = bridge.dialog(|| provider.open(&id, &sealed))?;
         if *opened != *secret {
             return Err(Error::Auth);
         }
@@ -167,7 +167,7 @@ pub(super) fn unlock(provider: &impl Provider, bridge: &Bridge, epoch: u64) -> R
         }
         Ok(key)
     })?;
-    let result = provider.open(&binding.id, &binding.sealed);
+    let result = bridge.dialog(|| provider.open(&binding.id, &binding.sealed));
     bridge.run(epoch, true, |v| {
         match result {
             Ok(secret) => v.unlock_device(&binding.id, &secret).map(Reply::State),

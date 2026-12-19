@@ -4,6 +4,8 @@ English · [简体中文](README.zh-CN.md)
 
 Secret Vault is an offline password manager for accounts, passwords, keys and one-time codes. Each device stores its own vault. You don't need an online account. There is no cloud sync.
 
+By default, switching apps hides revealed values immediately and locks the vault after 30 seconds. Adjust these settings separately under [Background protection](docs/user-guide.en.md#background-protection).
+
 [Downloads](https://github.com/Yui100901/secret-vault/releases) · [User guide](docs/user-guide.en.md) · [Security](SECURITY.en.md) · [Development](#development-and-checks)
 
 ## Download and install

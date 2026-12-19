@@ -8,6 +8,7 @@ import { testQuickTotp } from './test-quick-totp.mjs'
 import { testTotp } from './test-totp.mjs'
 import { testLanguages } from './test-languages.mjs'
 import { testAuthorization } from './test-authorization.mjs'
+import { testBackground } from './test-background.mjs'
 import { testDaily } from './test-daily.mjs'
 import { testTransfer } from './test-transfer.mjs'
 
@@ -91,7 +92,14 @@ try {
           case 'deviceStatus':
             return fixture.device ?? { platform:'linux', availability:'unsupported', enabled:false, blocked:false, failures:0 }
           case 'status':
+            if (fixture.status === 'open' && fixture.holdResume) return fixture.holdResume
             return fixture.status
+          case 'setBackground':
+            if (r.version !== state.version) throw 'CONFLICT'
+            if (r.master !== 'fixture-only') throw 'AUTH'
+            state.background = structuredClone(r.settings)
+            fixture.status = 'locked'
+            return
           case 'create':
             fixture.status = 'open'
             return { entries: [], layout: { ...state.layout, allIds: [] } }
@@ -437,6 +445,7 @@ try {
   await page.locator('[name=sensitiveNote]').fill('sample-note')
   await page.evaluate(() => window.dispatchEvent(new Event('blur')))
   assert.equal(await page.locator('[name=sensitiveNote]').inputValue(), '')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await btn('保存账号').scrollIntoViewIfNeeded()
   await assertFit()
   await back()
@@ -474,6 +483,7 @@ try {
   await testTransfer(page)
   await testLanguages(page, back)
   await testAuthorization(page, back)
+  await testBackground(page)
   await testQuickTotp(page)
   await testDevice(page)
   assert.deepEqual(errors, [])

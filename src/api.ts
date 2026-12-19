@@ -53,7 +53,8 @@ export interface Account extends Omit<Draft,'removeKeys'|'fieldEdits'|'clear'|'r
   updatedAt: string
 }
 export interface Layout { allIds: string[]; favoriteIds: string[]; allMode: Mode; favoritesMode: Mode }
-export interface State { version:string; entries: Account[]; layout: Layout }
+export interface BackgroundSettings { hidePassword: boolean; lockSeconds: number }
+export interface State { version:string; entries: Account[]; layout: Layout; background: BackgroundSettings }
 
 export interface ImportPreview {
   token:string
@@ -98,6 +99,8 @@ export const api = {
   disableDevice: (version:string, master:string) => call<void>('disableDevice', {version, master}),
   create: (master:string) => call<State>('create',{ master }),
   unlock: (master:string) => call<State>('unlock',{ master }),
+  setBackground: (version:string, master:string, settings:BackgroundSettings) =>
+    call<void>('setBackground', {version, master, settings}),
   changeMaster: (version:string, master:string, password:string) => call<void>("changeMaster",{ version, master, password }),
   list: () => call<State>('list'),
   touch: () => call<void>('touch'),

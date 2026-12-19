@@ -17,7 +17,7 @@ Integers are unsigned and big-endian. The file limit is 64 MiB. Encrypted data r
 | 5 | Accounts in strictly increasing raw ID order, each with an ID and record row | 16 + row length per account |
 | 6 | Random XChaCha20-Poly1305 nonce and authentication tag | 24 + 16 |
 
-Each row contains an eight-byte revision, a four-byte ciphertext length and the ciphertext itself. Revision and length follow the SQLite table constraints. The last part uses the daily record key and empty plaintext. All preceding bytes are authenticated as additional data, covering purpose, version, header, layout, count, IDs and records. Row ciphertext and sensitive fields keep their own independent verification. Language preference, clipboard contents, authorizations and unsaved edits are excluded.
+Each row contains an eight-byte revision, a four-byte ciphertext length and the ciphertext itself. Revision and length follow the SQLite table constraints. The last part uses the daily record key and empty plaintext. All preceding bytes are authenticated as additional data, covering purpose, version, header, layout, count, IDs and records. Row ciphertext and sensitive fields keep their own independent verification. Language preferences, background protection settings, clipboard contents, authorizations and unsaved edits are excluded.
 
 ## What happens during restore
 
