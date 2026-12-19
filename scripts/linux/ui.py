@@ -319,6 +319,55 @@ def quick_totp_checks():
     print('PASS installed QR picker, editable name, explicit save and direct verified TOTP copy')
 
 
+def background_checks():
+    # Use the installed vault and an actual second window, with the same
+    # disposable fixture previously tested for default concealment.
+    def settings():
+        click('button[aria-label="安全与解锁"]')
+        click('button[aria-label="后台保护"]')
+        wait(lambda: js("return !!document.querySelector('dialog select')"), 'background settings')
+        return js("""return [document.querySelector('dialog input[type=checkbox]').checked,
+            document.querySelector('dialog select').value]""")
+
+    fill('master', master)
+    click('.welcome .primary')
+    assert settings() == [True, '30']
+    click('dialog input[type=checkbox]')
+    js("""const delay = document.querySelector('dialog select')
+        delay.value = '15'
+        delay.dispatchEvent(new Event('change', {bubbles:true}))""")
+    fill('master', master)
+    click('dialog .primary')
+    wait(lambda: js("return !!document.querySelector('.welcome')"), 'locked after changing settings')
+    fill('master', master)
+    click('.welcome .primary')
+    assert settings() == [False, '15']
+    click('dialog .actions button[type=button]')
+    click('.list-row:nth-child(9) .select-entry')
+    click('button[aria-label="查看密码"]')
+    fill('master', master)
+    click('dialog .primary')
+    wait(lambda: js("return !!document.querySelector('.revealed')?.textContent"), 'password before leaving')
+    with subprocess.Popen(['zenity', '--info', '--text=Temporary focus test']) as other:
+        try:
+            wait(lambda: js("return !document.hasFocus()"), 'leave while password revealed')
+        finally:
+            other.terminate()
+    wait(lambda: js("return document.hasFocus()"), 'short return')
+    click('button[aria-label="复制密码"]')
+    wait(lambda: js("return document.querySelector('[role=status]')?.textContent.includes('已复制密码')"),
+         'authorized password copy after short return')
+    with subprocess.Popen(['zenity', '--info', '--text=Background lock test']) as other:
+        try:
+            wait(lambda: js("return !document.hasFocus()"), 'leave for background deadline')
+            started = time.monotonic()
+            wait(lambda: js("return !!document.querySelector('.welcome')"), 'custom background lock')
+            assert time.monotonic() - started >= 14, 'Unexpected immediate lock'
+        finally:
+            other.terminate()
+    print('PASS installed background settings, retained password copy and 15 second background lock')
+
+
 def exercise():
     wait(lambda: js('''return document.querySelector('.welcome .device-notice')?.textContent.includes('不支持快捷解锁')
         && !document.querySelector('.setup-device input')'''), 'Linux requires master password on first launch')
@@ -382,6 +431,7 @@ def exercise():
     print('PASS native encrypted export, private file mode and preserved clipboard')
     restore_checks()
     quick_totp_checks()
+    background_checks()
 
 
 browser = home / 'browser'

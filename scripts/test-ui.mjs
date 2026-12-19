@@ -11,6 +11,7 @@ import { testAuthorization } from './test-authorization.mjs'
 import { testBackground } from './test-background.mjs'
 import { testDaily } from './test-daily.mjs'
 import { testTransfer } from './test-transfer.mjs'
+import { testAndroidFill } from './test-autofill.mjs'
 
 const browser = await chromium.launch({
   headless: true,
@@ -192,6 +193,7 @@ try {
     }
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
   })
+  await testAndroidFill(page)
   await page.goto('http://tauri.localhost/')
 
   const btn = (name) => page.getByRole('button', { name, exact: true })

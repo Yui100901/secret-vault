@@ -19,6 +19,7 @@ class MainActivity : TauriActivity() {
     internal val documents = DocumentPicker(this)
     internal val device = VaultDevice(this, ::nativeDeviceResult)
     private var vaultView: WebView? = null
+    private var autofill: VaultAutofill? = null
     private var pausedForSystemDialog = false
     private external fun nativeLock()
     private external fun nativeBackground(paused: Boolean)
@@ -47,6 +48,7 @@ class MainActivity : TauriActivity() {
 
     internal fun lockVault() {
         nativeLock()
+        autofill?.cancel()
         documents.cancel()
         device.cancel()
     }
@@ -86,24 +88,36 @@ class MainActivity : TauriActivity() {
         }
         if (Build.VERSION.SDK_INT >= 29) {
             webView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            autofill = VaultAutofill(this, webView, ::lockVault)
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        autofill?.watch()
+    }
+
     override fun onPause() {
-        // Native file choices and system prompts have separate deadlines.
+        // A matched system picker has its own deadline and must be
+        // cancelled if the activity actually stops. Ordinary app switching
+        // uses the vault's background policy.
         pausedForSystemDialog = device.showingSystemDialog
         if (screenLocked()) lockVault()
-        else if (!documents.choosing && !pausedForSystemDialog) nativeBackground(true)
+        else if (!documents.choosing && !pausedForSystemDialog) {
+            if (device.busy) lockVault()
+            else if (autofill?.pause() != true) nativeBackground(true)
+        }
         super.onPause()
     }
 
     override fun onStop() {
-        if (pausedForSystemDialog || device.busy) lockVault()
+        if (pausedForSystemDialog || device.busy || autofill?.choosing == true) lockVault()
         super.onStop()
     }
 
     override fun onPostResume() {
         super.onPostResume()
+        autofill?.watch()
         window.decorView.post { device.resumed() }
     }
 
@@ -116,9 +130,12 @@ class MainActivity : TauriActivity() {
         if (screenLocked()) lockVault() else nativeBackground(false)
         super.onResume()
         pausedForSystemDialog = false
+        autofill?.resume()
     }
 
     override fun onDestroy() {
+        autofill?.destroy()
+        autofill = null
         vaultView = null
         unregisterReceiver(screenOff)
         lockVault()

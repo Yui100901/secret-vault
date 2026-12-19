@@ -40,9 +40,10 @@ export async function testBackground(page) {
     await visibility(false)
     await page.locator('.shell').waitFor()
   }
-  const pendingReturn = async () => {
+  const pendingReturn = async (elapsed = 0) => {
     await reveal()
     await leave()
+    if (elapsed) await advance(elapsed)
     await page.evaluate(() => {
       const f = window.vaultTest
       f.holdResume = new Promise(resolve => { f.finishResume = resolve })
@@ -50,10 +51,10 @@ export async function testBackground(page) {
     await visibility(false)
     assert.equal(await values.first().isVisible(), false)
   }
-  const rejectReturn = () => page.evaluate(() => {
-    window.vaultTest.finishResume('locked')
+  const finishReturn = status => page.evaluate(status => {
+    window.vaultTest.finishResume(status)
     delete window.vaultTest.holdResume
-  })
+  }, status)
   const settings = async (english = false) => {
     await button(english ? 'Security and unlock' : '安全与解锁').click()
     await button(english ? 'Background protection' : '后台保护').click()
@@ -79,6 +80,14 @@ export async function testBackground(page) {
   await advance(29000)
   await resume()
   await advance(1000)
+  await button('查看密码').waitFor()
+  // The user returned at 29.9s. A slow IPC must keep the page covered,
+  // but its response time is not part of the time spent in the background.
+  await pendingReturn(29900)
+  await advance(200)
+  assert.equal(await page.evaluate(() => window.vaultTest.status), 'open')
+  assert.equal(await page.locator('.shell.obscured').count(), 1)
+  await finishReturn('open')
   await button('查看密码').waitFor()
   // Desktop blur can precede visibilitychange. Neither event gets to extend
   // the deadline even when the transition is reported more than once.
@@ -164,7 +173,7 @@ export async function testBackground(page) {
   await visibility(false)
   await unlock()
   await pendingReturn()
-  await rejectReturn()
+  await finishReturn('locked')
   await locked()
   console.log('PASS custom delay, earlier idle timeout and masked return until native validation')
 
@@ -173,7 +182,7 @@ export async function testBackground(page) {
   await page.evaluate(() => window.vaultTest.handlers['vault-locked']())
   await locked()
   await unlock()
-  await rejectReturn()
+  await finishReturn('locked')
   await advance(60000)
   await button('查看密码').waitFor()
   assert.equal(await values.count(), 0)

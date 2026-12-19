@@ -32,7 +32,7 @@ export function useVaultLifecycle(
       return inactive() >= IDLE_MS || (away !== undefined && away() >= delay)
     }
     function activity(event: Event) {
-      if (!event.isTrusted || document.hidden || picking.current || away) return
+      if (!event.isTrusted || document.hidden || picking.current || away || checking) return
       if (expired()) { lock(); return }
       inactive = elapsed()
       // Coalesce bursts, never send timer-driven touches or touch on resume.
@@ -42,6 +42,15 @@ export function useVaultLifecycle(
       }
     }
     function leave() {
+      // A matched Android fill sheet may blur without hiding the page.
+      // Leaving that sheet for another app invalidates its pending result.
+      if (document.querySelector('form[data-new-login][data-filling]')) {
+        if (document.hidden) lock()
+        return
+      }
+      // The WebView can blur just before the native picker notification.
+      // A masked draft is needed to detect conflicts, even in that order.
+      if (!document.hidden && document.activeElement?.matches('form[data-new-login] input[data-login]')) return
       if (!pickingQr.current) clearSensitiveInputs()
       if (picking.current) {
         if (document.hidden) setObscured(true)
@@ -63,26 +72,28 @@ export function useVaultLifecycle(
     function resume() {
       if (document.hidden) return
       if (expired()) { lock(); return }
+      if (checking) return
       if (!away) {
         if (!pickingQr.current) setObscured(false)
         return
       }
-      if (checking) return
+      // Stop at the actual return, even when the native response is slow.
+      // Keep a hidden page covered and ignore duplicate focus notifications.
+      window.clearTimeout(timeout)
+      away = undefined
       checking = true
       const request = revision
       void api.status().then(status => {
         if (!live || request !== revision || document.hidden) return
         checking = false
         if (status !== 'open' || expired()) { lock(); return }
-        window.clearTimeout(timeout)
-        away = undefined
         if (!pickingQr.current) setObscured(false)
       }).catch(() => { if (live && request === revision) lock() })
     }
     function visibility() { if (document.hidden) leave(); else resume() }
     const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
     for (const event of events) window.addEventListener(event, activity, { capture: true, passive: true })
-    document.addEventListener('visibilitychange', visibility)
+    document.addEventListener('visibilitychange', visibility, true)
     window.addEventListener('vault-locked', lock)
     window.addEventListener('blur', leave)
     window.addEventListener('focus', resume)
@@ -93,7 +104,7 @@ export function useVaultLifecycle(
       window.clearTimeout(timeout)
       window.clearInterval(timer)
       for (const event of events) window.removeEventListener(event, activity, true)
-      document.removeEventListener('visibilitychange', visibility)
+      document.removeEventListener('visibilitychange', visibility, true)
       window.removeEventListener('vault-locked', lock)
       window.removeEventListener('blur', leave)
       window.removeEventListener('focus', resume)
