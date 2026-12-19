@@ -1,6 +1,6 @@
 # 候选版本核对
 
-本轮候选版本为 **1.0.0**。拟用标签为 `v1.0.0`，发布维护者最终确认前不创建标签、草稿或 Release。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
+**[1.0.0](https://github.com/Yui100901/secret-vault/releases/tag/v1.0.0) 已于 2026-12-19 发布。** 标签 `v1.0.0` 指向 [7a7d895](https://github.com/Yui100901/secret-vault/commit/7a7d8953f36eaf1459f600865b61bc365d0e477d)。[#67](https://github.com/Yui100901/secret-vault/issues/67) 记录每轮冻结范围，[#70](https://github.com/Yui100901/secret-vault/issues/70) 单独记录各平台的放行决定。合入开发分支、测试通过或分发测试包均不代表正式签收。
 
 ## 确定同一份源码
 
@@ -40,7 +40,7 @@ git diff --exit-code HEAD -- pnpm-lock.yaml Cargo.lock src-tauri/Cargo.lock
 
 ## 兼容性与设备验证
 
-1.0 发布后推荐使用最新正式版，不建议继续使用 0.x。日常验收以当前版本和本次变更为准。Windows 真实旧版升级记录见 [#51](https://github.com/Yui100901/secret-vault/issues/51)。无需逐个重测 0.x 版本。安装、覆盖升级、加密迁移、恢复和失败时保护原库的检查仍按受影响范围执行。CI 的 0.0.0 基线是用同一份源码生成的低版本安装包，只用于验证安装流程。
+Windows 和 Android 推荐使用最新正式版，不建议继续使用 0.x。日常验收以当前版本和本次变更为准。Windows 真实旧版升级记录见 [#51](https://github.com/Yui100901/secret-vault/issues/51)。无需逐个重测 0.x 版本。安装、覆盖升级、加密迁移、恢复和失败时保护原库的检查仍按受影响范围执行。CI 的 0.0.0 基线是用同一份源码生成的低版本安装包，只用于验证安装流程。
 
 **按需复核 v0.2.0。** 涉及旧库读写、迁移格式或具体升级问题时，可手动运行 `Verify Secret Vault` 并勾选 `legacy_v020`，或在包含提交 `bc51f21` 的本地仓库执行 `bash scripts/compatibility/test-upgrade.sh`。[脚本](../scripts/compatibility/test-upgrade.sh)在临时目录创建虚构库，只操作副本，核对迁移、改密、重启、快照恢复和原库完整性。普通 PR 和主分支推送默认跳过这项历史检查。
 
@@ -70,4 +70,4 @@ node scripts/release-files.mjs --write stage reviewed/setup.sha256 reviewed/port
 node scripts/release-files.mjs --verify stage
 ```
 
-工具只核对本地文件，不验签、不测试安装、不创建标签或发布。**等待维护者最终确认**后才可启动正式发布。用[中英文说明模板](release-1.0.md)记录实际签收范围和试用风险。发布后把六个下载文件和 `SHA256SUMS` 放入同一空目录，运行 `node scripts/release-files.mjs --verify downloaded <已记录的清单摘要>`，同时再核验 APK 发布证书。遇到摘要不符按[回退演练](rollback-drill.md)处理。
+工具只核对本地文件，不验签、不测试安装、不创建标签或发布。每次发布都需维护者最终确认，确认后才创建草稿和标签。参见 [1.0.0 中英文说明](release-1.0.md)中的正式支持范围和试用风险。发布后把六个下载文件和 `SHA256SUMS` 放入同一空目录，运行 `node scripts/release-files.mjs --verify downloaded <已记录的清单摘要>`，同时再核验 APK 发布证书。遇到摘要不符按[回退演练](rollback-drill.md)处理。

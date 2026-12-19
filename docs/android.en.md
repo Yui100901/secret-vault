@@ -10,7 +10,7 @@ We tested on an Android 17 ARM64 phone. Android 15 checks ran only on an x86_64 
 
 ### Release certificate
 
-1. From [Releases](https://github.com/Yui100901/secret-vault/releases), select a version offering a release-signed APK. Download `Secret-Vault-<version>-android-arm64-v8a.apk` and its matching `SHA256SUMS`. This is the plan for 1.0. Avoid files with `-test` when updating.
+1. Download the release-signed `Secret-Vault-<version>-android-arm64-v8a.apk` and its matching `SHA256SUMS` from the [latest stable release](https://github.com/Yui100901/secret-vault/releases/latest). See the [1.0.0 release notes](release-1.0.md) for the certificate fingerprint and build number. Avoid files with `-test` when updating.
 2. [Check the APK digest](../README.md#check-the-download). With Android Build Tools, run `apksigner verify --verbose --print-certs filename.apk`. Compare the certificate's SHA-256 fingerprint with the trusted release fingerprint. The file digest and certificate fingerprint are different values.
 3. Before upgrading, save an encrypted backup outside the app and verify recovery. Open the APK with the system installer and check the app name and source. Update in place only if the application ID and certificate match and the build number increases. Unlock with your original master password and check accounts, one-time codes and order.
 4. If installation reports a conflict, keep the old app. **Uninstalling or clearing app data deletes the local vault.** Export a `.pvault` from the old app. Import it on another trusted device and check everything before considering a change of certificate and transferring the data back. See [import and migration](user-guide.en.md#import-and-migration).
