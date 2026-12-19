@@ -32,7 +32,7 @@ const tauri = (...args) => run(process.execPath, ['node_modules/@tauri-apps/cli/
 function prepare() {
   tauri('android', 'init', '--ci', '--skip-targets-install')
   const kotlin = join(main, 'java', ...identifier.split('.'))
-  for (const file of ['MainActivity.kt', 'VaultDocumentsPlugin.kt', 'VaultDevice.kt', 'VaultScanner.kt']) {
+  for (const file of ['MainActivity.kt', 'VaultAutofill.kt', 'VaultDocumentsPlugin.kt', 'VaultDevice.kt', 'VaultScanner.kt']) {
     cpSync(join('scripts/android', file), join(kotlin, file))
   }
   const gradlePath = join(app, 'build.gradle.kts')

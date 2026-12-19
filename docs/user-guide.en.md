@@ -28,6 +28,14 @@ On a narrow screen, the list and details appear separately. Some buttons show on
 
 ## Everyday use
 
+### Add a login from your Android password manager
+
+1. Select **New**. Enter the name, website and notes you want to keep. Tap **Account name**, **Username** or **Password** and open the list of saved logins in Android's suggestions. The wording varies by device.
+2. Verify your identity if prompted and choose one login. **If Android fills both the username and password without a conflict, Secret Vault adds the account automatically.** If Android puts the login in **Account name**, Secret Vault moves it to **Username** and keeps your original name.
+3. Review the form if a field is missing, the login matches a saved username, email or phone number, or the suggestion conflicts with your draft. **Save account** creates a separate entry. To update an existing account, cancel and edit that account instead.
+
+Cancelling a supported picker returns to your draft without saving. Complete the selection within 90 seconds. Locking the screen, putting the app in the background or timing out locks the vault and clears the draft. If your phone shows no suggestions or moves the app fully into the background when the picker opens, enter the details manually.
+
 ### Search, organize and edit
 
 - **Search** by name, alias, website or contact detail. If an account is missing, switch to **All** and clear the search. Choose **Manual** and use the up and down arrows to reorder entries. Reordering pauses while searching. **All** and **Favorites** keep separate orders. You can also sort by name or last update.
